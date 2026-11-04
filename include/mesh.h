@@ -3616,6 +3616,12 @@ class Mesh {
      * unzip_scatter routes here when useLabelledUnzip() holds. */
     template <typename T>
     void unzip_scatter_labelled(const T *in, T *out, unsigned int dof = 1);
+    // the serial body; unzip_scatter_labelled may call it per variable chunk
+    template <typename T>
+    void unzip_scatter_labelled_impl(const T *in, T *out, unsigned int dof);
+    // DENDRO_UNZIP_LABELLED_OMP: the labelled unzip of nv variables on threads (false: not taken)
+    template <typename T>
+    bool unzipLabelledOmp(const T *const *ins, T *const *outs, unsigned int nv);
 
 
     /** true when the mesh has a non-SFC block (a labelled mesh) */

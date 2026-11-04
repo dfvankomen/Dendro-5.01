@@ -5971,6 +5971,38 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
         const char* v = std::getenv("DENDRO_REMESH_ONEHOP_GHOST");
         return v && v[0] == '1';
     }();
+    // DENDRO_ONEHOP_OMP=1: element values, record pack and grouped write on threads (per
+    // element / record; one writer per output word, same arithmetic). _CHECK=1 also runs the
+    // serial code into scratch and aborts (102) on any differing word; _PERTURB=1 flips one
+    // bit of the first threaded element values on rank 0 so the check fires.
+    static const bool ohOmp = [] {
+        const char* v = std::getenv("DENDRO_ONEHOP_OMP");
+        return v && v[0] == '1';
+    }();
+    static const bool ohChk = [] {
+        const char* v = std::getenv("DENDRO_ONEHOP_OMP_CHECK");
+        return v && v[0] == '1';
+    }();
+    static const bool ohPert = [] {
+        const char* v = std::getenv("DENDRO_ONEHOP_OMP_PERTURB");
+        return v && v[0] == '1';
+    }();
+    static bool ohPerturbed = false;
+    static unsigned long long ohCalls = 0;
+    bool ohPar = false;
+    int ohThreads = 1;
+#ifdef DENDRO_HYBRID_OMP
+    ohThreads = omp_get_max_threads();
+    ohPar = ohOmp && mode == INTERGRID_TRANSFER_MODE::INJECTION && omp_get_max_threads() > 1 &&
+            !omp_in_parallel();
+#endif
+    unsigned long long ohMis[3] = {0, 0, 0};  // element values, pack, write
+    auto ohDiff = [](const void* a, const void* b, size_t nw) {
+        unsigned long long m = 0;
+        for (size_t i = 0; i < nw; i++)
+            m += std::memcmp((const char*)a + 8 * i, (const char*)b + 8 * i, 8) != 0;
+        return m;
+    };
     double tph[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     double tlast  = MPI_Wtime();
     auto mark     = [&](int i) {
@@ -6053,7 +6085,7 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
     }
     const size_t nx = xTN.size();
     std::vector<T> xVal(nx * dof * npe);
-    {
+    auto m2pSerial = [&](std::vector<T>& xVal) {
         std::vector<T> wv(nx * npe);
         std::vector<T> nodal(npe);
         const unsigned int p1  = eOrd + 1;
@@ -6141,6 +6173,84 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
                 std::memcpy(&xVal[(y * dof + v) * npe], &wv[y * npe],
                             npe * sizeof(T));
         }
+    };
+    // threaded: element-outer, variable-inner; an element's slots start zero and carry
+    // from one variable to the next exactly as its slots of wv do above (injection only)
+    auto m2pPar = [&](std::vector<T>& xv) {
+        std::vector<unsigned int> pe;
+        std::vector<size_t> px;
+        for (unsigned int e = m_uiElementLocalBegin, x = 0; e < m_uiElementLocalEnd; e++) {
+            const unsigned int f = m_uiAllElements[e].getFlag() >> NUM_LEVEL_BITS;
+            pe.push_back(e);
+            px.push_back(x);
+            if (f == OCT_SPLIT) {
+                x += NUM_CHILDREN;
+            } else {
+                x += 1;
+                if (f == OCT_COARSE) e += NUM_CHILDREN - 1;
+            }
+        }
+        const unsigned int p1 = eOrd + 1;
+#pragma omp parallel
+        {
+            std::vector<T> w(NUM_CHILDREN * npe), nodal(npe);
+#pragma omp for schedule(dynamic, 64)
+            for (size_t q = 0; q < pe.size(); q++) {
+                const unsigned int ele = pe[q];
+                const size_t x         = px[q];
+                const unsigned int f = m_uiAllElements[ele].getFlag() >> NUM_LEVEL_BITS;
+                const unsigned int nsl = f == OCT_SPLIT ? NUM_CHILDREN : 1;
+                std::fill(w.begin(), w.begin() + (size_t)nsl * npe, (T)0);
+                for (unsigned int v = 0; v < dof; v++) {
+                    const T* vec = vecIn + v * srcSz;
+                    if (f == OCT_SPLIT) {
+                        this->getElementNodalValues(vec, nodal.data(), ele);
+                        for (unsigned int c = 0; c < NUM_CHILDREN; c++)
+                            this->parent2ChildInterpolation(nodal.data(), &w[c * npe],
+                                                            xTN[x + c].getMortonIndex(), 3);
+                    } else if (f == OCT_COARSE) {
+                        for (unsigned int child = 0; child < NUM_CHILDREN; child++) {
+                            const unsigned int ce   = ele + child;
+                            const unsigned int cnum = m_uiAllElements[ce].getMortonIndex();
+                            for (unsigned int k = 0; k < p1; k++)
+                                for (unsigned int j = 0; j < p1; j++)
+                                    for (unsigned int i = 0; i < p1; i++) {
+                                        const unsigned int sub = (k * p1 + j) * p1 + i;
+                                        if (this->isNodeHanging(ce, i, j, k)) {
+                                            w[sub] = vec[m_uiE2NMapping_CG[ce * npe + sub]];
+                                        } else {
+                                            const unsigned int iix = eOrd * (cnum & 1u) + i;
+                                            const unsigned int jjy = eOrd * ((cnum & 2u) >> 1u) + j;
+                                            const unsigned int kkz = eOrd * ((cnum & 4u) >> 2u) + k;
+                                            if ((iix % 2 == 0) && (jjy % 2 == 0) && (kkz % 2 == 0))
+                                                w[((kkz >> 1u) * p1 + (jjy >> 1u)) * p1 + (iix >> 1u)] =
+                                                    vec[m_uiE2NMapping_CG[ce * npe + sub]];
+                                        }
+                                    }
+                        }
+                    } else {
+                        this->getElementNodalValues(vec, w.data(), ele);
+                    }
+                    for (unsigned int c = 0; c < nsl; c++)
+                        std::memcpy(&xv[((x + c) * dof + v) * npe], &w[(size_t)c * npe],
+                                    npe * sizeof(T));
+                }
+            }
+        }
+    };
+    if (ohPar) {
+        m2pPar(xVal);
+        if (ohPert && !ohPerturbed && !rank && !xVal.empty()) {
+            ohPerturbed = true;
+            ((unsigned char*)xVal.data())[0] ^= 1;
+        }
+        if (ohChk) {
+            std::vector<T> ref(xVal.size());
+            m2pSerial(ref);
+            ohMis[0] = ohDiff(ref.data(), xVal.data(), ref.size());
+        }
+    } else {
+        m2pSerial(xVal);
     }
     mark(1);
 
@@ -6173,7 +6283,7 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
             if (!rank)
                 std::cout << "[onehop-prof] pre=" << mx[0] << " m2p=" << mx[1]
                           << " query=" << mx[2] << " xchg=" << mx[3]
-                          << " write=" << mx[4] << " (lookup=" << mx[6] << ") ghost=" << mx[5]
+                          << " write=" << mx[4] << " (lookup=" << mx[6] << ") pack=" << mx[7] << " ghost=" << mx[5]
                           << " ms (max over ranks) recs=" << st[4] << std::endl;
         }
         return true;
@@ -6357,7 +6467,7 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
     }
     for (int p = 1; p < npes; p++) dOff[p] = dOff[p - 1] + dCnt[p - 1];
     std::vector<std::uint64_t> dBuf((size_t)dOff[npes - 1] + dCnt[npes - 1]);
-    {
+    auto packSerial = [&](std::vector<std::uint64_t>& dBuf) {
         std::vector<int> c = dOff;
         for (size_t y = 0; !(gErr & 4) && y < nx; y++) {
             const std::uint64_t* g = &myRep[sRep[xSlot[y]]];
@@ -6379,7 +6489,54 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
                 }
             }
         }
+    };
+    // threaded: record offsets from a serial prefix pass, then the same fill per element
+    auto packPar = [&](std::vector<std::uint64_t>& db) {
+        std::vector<size_t> yb(nx + 1), ro;
+        std::vector<int> c = dOff;
+        for (size_t y = 0; y < nx; y++) {
+            yb[y] = ro.size();
+            if (gErr & 4) continue;
+            const std::uint64_t* g = &myRep[sRep[xSlot[y]]];
+            for (std::uint64_t k = 0; k < g[0]; k++) {
+                const std::uint64_t* m = g + 1 + k * (1 + W);
+                ro.push_back((size_t)c[m[0]]);
+                c[m[0]] += (int)(2 + W + (size_t)popc(m + 1) * dof);
+            }
+        }
+        yb[nx] = ro.size();
+        if (gErr & 4) return;
+#pragma omp parallel for schedule(dynamic, 64)
+        for (size_t y = 0; y < nx; y++) {
+            const std::uint64_t* g = &myRep[sRep[xSlot[y]]];
+            const ot::TreeNode& t  = xTN[y];
+            for (std::uint64_t k = 0; k < g[0]; k++) {
+                const std::uint64_t* m = g + 1 + k * (1 + W);
+                std::uint64_t* r       = &db[ro[yb[y] + k]];
+                r[0] = (std::uint64_t)t.getX() | ((std::uint64_t)t.getY() << 32);
+                r[1] = (std::uint64_t)t.getZ() | ((std::uint64_t)t.getLevel() << 32);
+                std::memcpy(&r[2], m + 1, W * sizeof(std::uint64_t));
+                std::uint64_t* o = r + 2 + W;
+                for (unsigned int v = 0; v < dof; v++) {
+                    const T* xv = &xVal[(y * dof + v) * npe];
+                    for (unsigned int wi = 0; wi < W; wi++)
+                        for (std::uint64_t b = m[1 + wi]; b; b &= b - 1)
+                            std::memcpy(o++, &xv[wi * 64 + __builtin_ctzll(b)], 8);
+                }
+            }
+        }
+    };
+    if (ohPar) {
+        packPar(dBuf);
+        if (ohChk) {
+            std::vector<std::uint64_t> ref(dBuf.size());
+            packSerial(ref);
+            ohMis[1] = ohDiff(ref.data(), dBuf.data(), ref.size());
+        }
+    } else {
+        packSerial(dBuf);
     }
+    mark(7);
     std::vector<std::uint64_t>().swap(myRep);
     MPI_Alltoall(dCnt.data(), 1, MPI_INT, rdCnt.data(), 1, MPI_INT, comm);
     for (int p = 1; p < npes; p++) rdOff[p] = rdOff[p - 1] + rdCnt[p - 1];
@@ -6451,6 +6608,8 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
             head[b] = (unsigned int)c;
         }
     };
+    auto writeSerial = [&](T* out, std::vector<unsigned char>& gW, unsigned long long* gTk,
+                           unsigned long long& gRec, unsigned long long& gMiss) {
     for (size_t r = 0; r < rdBuf.size();) {
         const std::uint64_t* g = &rdBuf[r];
         const unsigned int tx = (unsigned int)g[0], ty = (unsigned int)(g[0] >> 32);
@@ -6501,7 +6660,131 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
                 if (!hit) gMiss++;
             }
     }
+    };
+    // threaded: one record per iteration (record starts from a serial pass); direct writes
+    // in place with saturating atomic write counts, position lookups deferred and run
+    // serially in record order afterwards
+    auto writePar = [&]() {
+        std::vector<size_t> rs;
+        for (size_t r = 0; r < rdBuf.size();) {
+            rs.push_back(r);
+            r += 2 + W + (size_t)popc(&rdBuf[r + 2]) * dof;
+        }
+        std::vector<std::array<size_t, 3>> defer;
+        unsigned long long t0 = 0, t1 = 0, rc = 0;
+#pragma omp parallel reduction(+ : t0, t1, rc)
+        {
+            std::vector<std::array<size_t, 3>> myDef;
+#pragma omp for schedule(dynamic, 64) nowait
+            for (size_t q = 0; q < rs.size(); q++) {
+                const std::uint64_t* g = &rdBuf[rs[q]];
+                const unsigned int tx = (unsigned int)g[0], ty = (unsigned int)(g[0] >> 32);
+                const unsigned int tz = (unsigned int)g[1], tl = (unsigned int)(g[1] >> 32);
+                const unsigned int pc = popc(g + 2);
+                const std::uint64_t* val = g + 2 + W;
+                unsigned int eL = UINT_MAX;
+                auto it = eIdx.find({tx, ty, tz, tl});
+                if (it != eIdx.end()) eL = it->second;
+                t0++;
+                rc += pc;
+                const std::uint64_t len = 1ull << (m_uiMaxDepth - tl);
+                unsigned int kk = 0;
+                for (unsigned int wi = 0; wi < W; wi++)
+                    for (std::uint64_t b = g[2 + wi]; b; b &= b - 1, kk++) {
+                        const unsigned int sub = wi * 64 + __builtin_ctzll(b);
+                        const unsigned int i = sub % (eOrd + 1);
+                        const unsigned int j = (sub / (eOrd + 1)) % (eOrd + 1);
+                        const unsigned int k = sub / ((eOrd + 1) * (eOrd + 1));
+                        const std::uint64_t qq[3] = {(std::uint64_t)tx * eOrd + i * len,
+                                                     (std::uint64_t)ty * eOrd + j * len,
+                                                     (std::uint64_t)tz * eOrd + k * len};
+                        if (eL != UINT_MAX) {
+                            const unsigned int cg = le2n[(size_t)eL * npe + sub];
+                            std::uint64_t p[3];
+                            if (cg >= gLnB && cg < gLnE &&
+                                (cgPos(cg, p), p[0] == qq[0] && p[1] == qq[1] && p[2] == qq[2])) {
+                                for (unsigned int v = 0; v < dof; v++)
+                                    std::memcpy(&out[v * gDstSz + cg], &val[(size_t)v * pc + kk], 8);
+                                unsigned char* wc = &gW[cg - gLnB];
+                                unsigned char o = __atomic_load_n(wc, __ATOMIC_RELAXED);
+                                while (o < 255 && !__atomic_compare_exchange_n(
+                                                      wc, &o, (unsigned char)(o + 1), true,
+                                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                                }
+                                t1++;
+                                continue;
+                            }
+                        }
+                        myDef.push_back({rs[q], (size_t)kk, (size_t)sub});
+                    }
+            }
+#pragma omp critical
+            defer.insert(defer.end(), myDef.begin(), myDef.end());
+        }
+        std::sort(defer.begin(), defer.end());
+        for (const auto& d : defer) {
+            const std::uint64_t* g = &rdBuf[d[0]];
+            const unsigned int tx = (unsigned int)g[0], ty = (unsigned int)(g[0] >> 32);
+            const unsigned int tz = (unsigned int)g[1], tl = (unsigned int)(g[1] >> 32);
+            const unsigned int pc = popc(g + 2);
+            const std::uint64_t* val = g + 2 + W;
+            const std::uint64_t len = 1ull << (m_uiMaxDepth - tl);
+            const unsigned int sub = (unsigned int)d[2], kk = (unsigned int)d[1];
+            const unsigned int i = sub % (eOrd + 1);
+            const unsigned int j = (sub / (eOrd + 1)) % (eOrd + 1);
+            const unsigned int k = sub / ((eOrd + 1) * (eOrd + 1));
+            const std::uint64_t q[3] = {(std::uint64_t)tx * eOrd + i * len,
+                                        (std::uint64_t)ty * eOrd + j * len,
+                                        (std::uint64_t)tz * eOrd + k * len};
+            gTk[2]++;
+            if (head.empty()) buildIdx();
+            bool hit = false;
+            for (unsigned int c = head[mix(q) & hmask]; c != UINT_MAX; c = nxt[c]) {
+                const std::uint64_t* p = &key[3 * (size_t)c];
+                if (p[0] != q[0] || p[1] != q[1] || p[2] != q[2]) continue;
+                hit = true;
+                const unsigned int cg = gLnB + c;
+                for (unsigned int v = 0; v < dof; v++)
+                    std::memcpy(&out[v * gDstSz + cg], &val[(size_t)v * pc + kk], 8);
+                if (gW[c] < 255) gW[c]++;
+            }
+            if (!hit) gMiss++;
+        }
+        gTk[0] += t0;
+        gTk[1] += t1;
+        gRec += rc;
+    };
+    if (ohPar) {
+        std::vector<T> ref;
+        std::vector<unsigned char> refW;
+        if (ohChk) {
+            ref.assign(out, out + (size_t)dof * gDstSz);
+            refW = gW;
+        }
+        writePar();
+        if (ohChk) {
+            unsigned long long tk[3] = {0, 0, 0}, rec = 0, miss = 0;
+            writeSerial(ref.data(), refW, tk, rec, miss);
+            ohMis[2] = ohDiff(ref.data(), out, ref.size()) + (refW != gW) + (tk[0] != gTk[0]) +
+                       (tk[1] != gTk[1]) + (tk[2] != gTk[2]) + (rec != gRec) + (miss != gMiss);
+        }
+    } else {
+        writeSerial(out, gW, gTk, gRec, gMiss);
+    }
     tph[6] = MPI_Wtime() - tlast;
+    if (ohPar) {
+        ohCalls++;
+        if (ohChk) {
+            MPI_Allreduce(MPI_IN_PLACE, ohMis, 3, MPI_UNSIGNED_LONG_LONG, MPI_SUM, comm);
+            if (!rank)
+                std::cout << "[onehop-omp-check] call " << ohCalls << " mismatches m2p=" << ohMis[0]
+                          << " pack=" << ohMis[1] << " write=" << ohMis[2] << std::endl;
+            if (ohMis[0] || ohMis[1] || ohMis[2]) MPI_Abort(MPI_COMM_WORLD, 102);
+        }
+        if (!rank)
+            std::cout << "[onehop-omp] threaded calls=" << ohCalls << " threads=" << ohThreads
+                      << std::endl;
+    }
     {
         unsigned long long t[3] = {gTk[0], gTk[1], gTk[2]};
         MPI_Reduce(t, gTk, 3, MPI_UNSIGNED_LONG_LONG, MPI_SUM, 0, comm);
@@ -15232,8 +15515,92 @@ void Mesh::unzip_scatter(const T* in, T* out, unsigned int dof,
     }
 }
 
+// DENDRO_UNZIP_LABELLED_OMP=1: the labelled unzip of several variables runs one variable per
+// thread iteration (variables never interact; per variable the element order, writer gating
+// and arithmetic are unchanged). Serial whenever a probe or check env is set. _CHECK=1 reruns
+// the serial body into scratch and aborts (101) on any differing word; _PERTURB=1 flips one
+// bit of the first threaded result on rank 0 so the check fires. Returns false if not taken.
+template <typename T>
+bool Mesh::unzipLabelledOmp(const T* const* ins, T* const* outs, unsigned int nv) {
+#ifdef DENDRO_HYBRID_OMP
+    static const bool on = [] {
+        const char* e = std::getenv("DENDRO_UNZIP_LABELLED_OMP");
+        return e && e[0] == '1';
+    }();
+    static const bool chk = [] {
+        const char* e = std::getenv("DENDRO_UNZIP_LABELLED_OMP_CHECK");
+        return e && e[0] == '1';
+    }();
+    static const bool perturb = [] {
+        const char* e = std::getenv("DENDRO_UNZIP_LABELLED_OMP_PERTURB");
+        return e && e[0] == '1';
+    }();
+    static const bool probes = [] {
+        for (const char* n : {"DENDRO_UNZIP_PROBE", "DENDRO_BBUF_DUMP_DIR", "DENDRO_WAVE_COVER_CHECK",
+                              "DENDRO_WAVE_PROBE_TN", "DENDRO_UNZIP_FILLCHK", "DENDRO_DUMP_DGWVEC_TN",
+                              "DENDRO_GENV_PROBE_TN", "DENDRO_GENV_PROBE_DIR", "DENDRO_UNZIP_SAME_WINS",
+                              "DENDRO_UNZIP_SRC_AWARE"})
+            if (std::getenv(n)) return true;
+        return false;
+    }();
+    static unsigned long long nPar = 0, nChk = 0;
+    static bool perturbed = false;
+    const int nt = omp_get_max_threads();
+    if (!on || probes || !m_uiIsActive || nv < 2 || nt < 2 || omp_in_parallel()) return false;
+    ensureZipPlanBuilt();
+    const size_t unSz = this->getDegOfFreedomUnZip();
+    // without the canonical-writer table the body sorts and caches an element order
+    if (!(m_uiUnzipCanonWriterBuilt && m_uiUnzipCanonWriter.size() == unSz)) return false;
+    std::vector<T> ref;
+    if (chk) {
+        ref.resize((size_t)nv * unSz);
+        for (unsigned int v = 0; v < nv; v++) std::copy(outs[v], outs[v] + unSz, &ref[v * unSz]);
+    }
+#pragma omp parallel for schedule(dynamic, 1)
+    for (unsigned int v = 0; v < nv; v++) this->unzip_scatter_labelled_impl(ins[v], outs[v], 1);
+    nPar++;
+    if (!m_uiActiveRank && (nPar & (nPar - 1)) == 0)
+        std::cout << "[unzip-labelled-omp] threaded calls=" << nPar << " threads=" << nt << " vars=" << nv
+                  << std::endl;
+    if (chk) {
+        for (unsigned int v = 0; v < nv; v++) this->unzip_scatter_labelled_impl(ins[v], &ref[v * unSz], 1);
+        if (perturb && !perturbed && !m_uiActiveRank) {
+            perturbed = true;
+            ((unsigned char*)outs[0])[0] ^= 1;
+        }
+        unsigned long long mm = 0;
+        for (unsigned int v = 0; v < nv; v++)
+            for (size_t i = 0; i < unSz; i++) mm += std::memcmp(&ref[v * unSz + i], &outs[v][i], sizeof(T)) != 0;
+        MPI_Allreduce(MPI_IN_PLACE, &mm, 1, MPI_UNSIGNED_LONG_LONG, MPI_SUM, m_uiCommActive);
+        nChk++;
+        if (!m_uiActiveRank && (mm || (nChk & (nChk - 1)) == 0))
+            std::cout << "[unzip-labelled-omp-check] calls=" << nChk << " words=" << ref.size()
+                      << " mismatches=" << mm << std::endl;
+        if (mm) MPI_Abort(MPI_COMM_WORLD, 101);
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 template <typename T>
 void Mesh::unzip_scatter_labelled(const T* in, T* out, unsigned int dof) {
+    if (dof > 1 && m_uiIsActive) {
+        const size_t cgSz = this->getDegOfFreedom(), unSz = this->getDegOfFreedomUnZip();
+        std::vector<const T*> ins(dof);
+        std::vector<T*> outs(dof);
+        for (unsigned int v = 0; v < dof; v++) {
+            ins[v]  = in + v * cgSz;
+            outs[v] = out + v * unSz;
+        }
+        if (unzipLabelledOmp(ins.data(), outs.data(), dof)) return;
+    }
+    this->unzip_scatter_labelled_impl(in, out, dof);
+}
+
+template <typename T>
+void Mesh::unzip_scatter_labelled_impl(const T* in, T* out, unsigned int dof) {
     // first unzip on a ctor-built mesh builds the deferred canon-writer
     // table + zip plan (no-op on graph meshes — repartitionMeshGlobal
     // builds them eagerly). collective-safe: unzip is called by all
@@ -16143,6 +16510,7 @@ void Mesh::unzip_scatter_batch(const T* const* ins, T* const* outs,
     if ((!m_uiIsActive) || (m_uiLocalBlockList.empty())) return;
     // labelled meshes have no batched form; unzip_scatter routes each variable
     if (useLabelledUnzip()) {
+        if (unzipLabelledOmp(ins, outs, n_vars)) return;
         for (unsigned int v = 0; v < n_vars; v++)
             this->unzip_scatter(ins[v], outs[v], 1);
         return;
