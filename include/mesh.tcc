@@ -15546,7 +15546,7 @@ bool Mesh::unzipLabelledOmp(const T* const* ins, T* const* outs, unsigned int nv
     static unsigned long long nPar = 0, nChk = 0;
     static bool perturbed = false;
     const int nt = omp_get_max_threads();
-    if (!on || probes || !m_uiIsActive || nv < 2 || nt < 2 || omp_in_parallel()) return false;
+    if (!(on || m_bForceLabelledOmp) || probes || !m_uiIsActive || nv < 2 || nt < 2 || omp_in_parallel()) return false;
     ensureZipPlanBuilt();
     const size_t unSz = this->getDegOfFreedomUnZip();
     // without the canonical-writer table the body sorts and caches an element order

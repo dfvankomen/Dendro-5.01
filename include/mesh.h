@@ -1293,6 +1293,7 @@ class Mesh {
      * (or which partition) is doing the unzip. */
     std::vector<unsigned int> m_uiUnzipCanonWriter;
     bool m_uiUnzipCanonWriterBuilt = false;
+    bool m_bForceLabelledOmp = false;
     std::vector<unsigned int> m_uiUnzipEleOrder;
 
     PartitioningOptions m_partitionOption = PartitioningOptions::fastpart;
@@ -3622,6 +3623,8 @@ class Mesh {
     // DENDRO_UNZIP_LABELLED_OMP: the labelled unzip of nv variables on threads (false: not taken)
     template <typename T>
     bool unzipLabelledOmp(const T *const *ins, T *const *outs, unsigned int nv);
+    // threads the labelled unzip as if DENDRO_UNZIP_LABELLED_OMP=1; the caller sets it around one call
+    void setForceLabelledOmp(bool on) { m_bForceLabelledOmp = on; }
 
 
     /** true when the mesh has a non-SFC block (a labelled mesh) */
