@@ -523,8 +523,8 @@ int main() {
     init_sine(u.data(), du_true.data(), duu_true.data(), sz, dx, dy, dz, pw);
 
     // default args for factory
+    // shipped operators: no coeffs (BYU headers add D_coeffs[0] to alpha0)
     std::vector<double> empty_coeffs;
-    std::vector<double> test_coeffs = {0.5};  // some schemes need at least one coeff
     std::string no_filter = "none";
     unsigned int matID = 1;
 
@@ -547,7 +547,7 @@ int main() {
 
         try {
             auto deriv = creator(eleorder, no_filter, empty_coeffs,
-                                 test_coeffs, matID);
+                                 empty_coeffs, matID);
             if (!deriv) {
                 std::cout << std::setw(20) << name << std::setw(8) << "1st"
                           << std::setw(15) << "N/A"
@@ -601,7 +601,7 @@ int main() {
 
         try {
             auto deriv = creator(eleorder, no_filter, empty_coeffs,
-                                 test_coeffs, matID);
+                                 empty_coeffs, matID);
             if (!deriv) {
                 std::cout << std::setw(20) << name << std::setw(8) << "2nd"
                           << std::setw(15) << "N/A"
