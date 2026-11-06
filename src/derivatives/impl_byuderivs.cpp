@@ -1689,7 +1689,7 @@ MatrixDiagonalEntries* createA4_1_Diagonals() {
 
 		// diagonal elements for Q matrix for 1st derivative
 		std::vector<double> Q1DiagInterior{
-			-a3/6.0, -a2/4.0, -a1/2.0, 0.0, a1/2.0, a2/4.0, a3/6.0
+			-a3, -a2, -a1, 0.0, a1, a2, a3
 		};
 
 		// store the entries for matrix creation
@@ -1899,7 +1899,7 @@ MatrixDiagonalEntries* createA4_4_Diagonals() {
 
 		// diagonal elements for Q matrix for 1st derivative
 		std::vector<double> Q1DiagInterior{
-			-a3/6.0, -a2/4.0, -a1/2.0, 0.0, a1/2.0, a2/4.0, a3/6.0
+			-a3, -a2, -a1, 0.0, a1, a2, a3
 		};
 
 		// store the entries for matrix creation
@@ -2180,7 +2180,7 @@ MatrixDiagonalEntries* createA4_8_Diagonals() {
 
 		// diagonal elements for Q matrix for 1st derivative
 		std::vector<double> Q1DiagInterior{
-			-a3/6.0, -a2/4.0, -a1/2.0, 0.0, a1/2.0, a2/4.0, a3/6.0
+			-a3, -a2, -a1, 0.0, a1, a2, a3
 		};
 
 		// store the entries for matrix creation
