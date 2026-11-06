@@ -5971,13 +5971,13 @@ bool Mesh::oneHopTransfer(const ot::Mesh* sNew, ot::Mesh* lNew, const T* vecIn,
         const char* v = std::getenv("DENDRO_REMESH_ONEHOP_GHOST");
         return v && v[0] == '1';
     }();
-    // DENDRO_ONEHOP_OMP=1: element values, record pack and grouped write on threads (per
-    // element / record; one writer per output word, same arithmetic). _CHECK=1 also runs the
-    // serial code into scratch and aborts (102) on any differing word; _PERTURB=1 flips one
-    // bit of the first threaded element values on rank 0 so the check fires.
+    // DENDRO_ONEHOP_OMP (default on, =0 reverts): element values, record pack and grouped
+    // write on threads (per element / record; one writer per output word, same arithmetic).
+    // _CHECK=1 also runs the serial code into scratch and aborts (102) on any differing word;
+    // _PERTURB=1 flips one bit of the first threaded element values on rank 0 so the check fires.
     static const bool ohOmp = [] {
         const char* v = std::getenv("DENDRO_ONEHOP_OMP");
-        return v && v[0] == '1';
+        return !(v && v[0] == '0');
     }();
     static const bool ohChk = [] {
         const char* v = std::getenv("DENDRO_ONEHOP_OMP_CHECK");
@@ -15515,17 +15515,18 @@ void Mesh::unzip_scatter(const T* in, T* out, unsigned int dof,
     }
 }
 
-// DENDRO_UNZIP_LABELLED_OMP=1: the labelled unzip of several variables runs one variable per
-// thread iteration (variables never interact; per variable the element order, writer gating
-// and arithmetic are unchanged). Serial whenever a probe or check env is set. _CHECK=1 reruns
-// the serial body into scratch and aborts (101) on any differing word; _PERTURB=1 flips one
-// bit of the first threaded result on rank 0 so the check fires. Returns false if not taken.
+// DENDRO_UNZIP_LABELLED_OMP (default on, =0 reverts): the labelled unzip of several variables
+// runs one variable per thread iteration (variables never interact; per variable the element
+// order, writer gating and arithmetic are unchanged). Serial whenever a probe or check env is
+// set. _CHECK=1 reruns the serial body into scratch and aborts (101) on any differing word;
+// _PERTURB=1 flips one bit of the first threaded result on rank 0 so the check fires. Returns
+// false if not taken.
 template <typename T>
 bool Mesh::unzipLabelledOmp(const T* const* ins, T* const* outs, unsigned int nv) {
 #ifdef DENDRO_HYBRID_OMP
     static const bool on = [] {
         const char* e = std::getenv("DENDRO_UNZIP_LABELLED_OMP");
-        return e && e[0] == '1';
+        return !(e && e[0] == '0');
     }();
     static const bool chk = [] {
         const char* e = std::getenv("DENDRO_UNZIP_LABELLED_OMP_CHECK");

@@ -3623,7 +3623,7 @@ class Mesh {
     // DENDRO_UNZIP_LABELLED_OMP: the labelled unzip of nv variables on threads (false: not taken)
     template <typename T>
     bool unzipLabelledOmp(const T *const *ins, T *const *outs, unsigned int nv);
-    // threads the labelled unzip as if DENDRO_UNZIP_LABELLED_OMP=1; the caller sets it around one call
+    // threads the labelled unzip even with DENDRO_UNZIP_LABELLED_OMP=0; the caller sets it around one call
     void setForceLabelledOmp(bool on) { m_bForceLabelledOmp = on; }
 
 
