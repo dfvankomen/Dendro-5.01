@@ -563,12 +563,8 @@ int main() {
         return (s == "E8" || s == "E8Simd") ? f_eo8 : f_default;
     };
     // schemes that cannot be constructed as registered, with the reason
-    auto skip_reason = [](const std::string &s) -> const char * {
-        if (s == "BorisO6Eta")
-            return "Dirichlet closure has 2 rows but the eta interior Q is 7 "
-                   "points wide (half-width 3): a third closure row is not "
-                   "derived";
-        return nullptr;
+    auto skip_reason = [](const std::string &) -> const char * {
+        return nullptr;  // none at present
     };
     int skipped = 0;
 
