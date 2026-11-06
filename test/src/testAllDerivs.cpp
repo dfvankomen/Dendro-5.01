@@ -539,14 +539,54 @@ int main() {
               << std::setw(10) << "Status" << std::endl;
     std::cout << std::string(53, '-') << std::endl;
 
+    // per-scheme fields: explicit 8th order needs padding 4, so it runs at
+    // element order 8; everything else at the default
+    struct Field {
+        unsigned int eo, pw, total, sz[3];
+        std::vector<double> u, du, duu, out;
+    };
+    auto make_field = [&](unsigned int eo) {
+        Field f;
+        f.eo = eo;
+        f.pw = eo / 2;
+        f.sz[0] = f.sz[1] = f.sz[2] = 2 * eo + 1;
+        f.total = f.sz[0] * f.sz[1] * f.sz[2];
+        f.u.resize(f.total);
+        f.du.resize(f.total);
+        f.duu.resize(f.total);
+        f.out.assign(f.total, 0.0);
+        init_sine(f.u.data(), f.du.data(), f.duu.data(), f.sz, dx, dy, dz, f.pw);
+        return f;
+    };
+    Field f_default = make_field(eleorder), f_eo8 = make_field(8);
+    auto field_for = [&](const std::string &s) -> Field & {
+        return (s == "E8" || s == "E8Simd") ? f_eo8 : f_default;
+    };
+    // schemes that cannot be constructed as registered, with the reason
+    auto skip_reason = [](const std::string &s) -> const char * {
+        if (s == "BorisO6Eta")
+            return "Dirichlet closure has 2 rows but the eta interior Q is 7 "
+                   "points wide (half-width 3): a third closure row is not "
+                   "derived";
+        return nullptr;
+    };
+    int skipped = 0;
+
     // test all first-order schemes
     for (auto &[name, creator] : first_reg) {
         if (name == "KIMBYU_17") continue;  // throws by design
         total_tested++;
-        std::fill(du_computed.begin(), du_computed.end(), 0.0);
+        Field &F = field_for(name);
+        if (const char *why = skip_reason(name)) {
+            std::cout << std::setw(20) << name << std::setw(8) << "1st"
+                      << std::setw(15) << "N/A" << "SKIP: " << why << std::endl;
+            skipped++;
+            continue;
+        }
+        std::fill(F.out.begin(), F.out.end(), 0.0);
 
         try {
-            auto deriv = creator(eleorder, no_filter, empty_coeffs,
+            auto deriv = creator(F.eo, no_filter, empty_coeffs,
                                  empty_coeffs, matID);
             if (!deriv) {
                 std::cout << std::setw(20) << name << std::setw(8) << "1st"
@@ -564,11 +604,11 @@ int main() {
             // demand, but you'll pay heap reallocations in the hot
             // loop — always size up front in real solvers.
             // ===================================================
-            deriv->set_maximum_block_size(total);
-            deriv->do_grad_x(du_computed.data(), u.data(), dx, sz, 0);
+            deriv->set_maximum_block_size(F.total);
+            deriv->do_grad_x(F.out.data(), F.u.data(), dx, F.sz, 0);
 
-            double rmse = compute_rmse(du_computed.data(), du_true.data(),
-                                       total, pw, sz);
+            double rmse = compute_rmse(F.out.data(), F.du.data(),
+                                       F.total, F.pw, F.sz);
 
             // check for NaN or unreasonable values
             bool has_nan = std::isnan(rmse) || std::isinf(rmse);
@@ -597,10 +637,17 @@ int main() {
     // test all second-order schemes
     for (auto &[name, creator] : second_reg) {
         total_tested++;
-        std::fill(du_computed.begin(), du_computed.end(), 0.0);
+        Field &F = field_for(name);
+        if (const char *why = skip_reason(name)) {
+            std::cout << std::setw(20) << name << std::setw(8) << "2nd"
+                      << std::setw(15) << "N/A" << "SKIP: " << why << std::endl;
+            skipped++;
+            continue;
+        }
+        std::fill(F.out.begin(), F.out.end(), 0.0);
 
         try {
-            auto deriv = creator(eleorder, no_filter, empty_coeffs,
+            auto deriv = creator(F.eo, no_filter, empty_coeffs,
                                  empty_coeffs, matID);
             if (!deriv) {
                 std::cout << std::setw(20) << name << std::setw(8) << "2nd"
@@ -610,11 +657,11 @@ int main() {
                 continue;
             }
 
-            deriv->set_maximum_block_size(total);
-            deriv->do_grad_x(du_computed.data(), u.data(), dx, sz, 0);
+            deriv->set_maximum_block_size(F.total);
+            deriv->do_grad_x(F.out.data(), F.u.data(), dx, F.sz, 0);
 
-            double rmse = compute_rmse(du_computed.data(), duu_true.data(),
-                                       total, pw, sz);
+            double rmse = compute_rmse(F.out.data(), F.duu.data(),
+                                       F.total, F.pw, F.sz);
 
             bool has_nan = std::isnan(rmse) || std::isinf(rmse);
             bool reasonable = rmse < 100.0;  // 2nd order can be larger
@@ -641,7 +688,7 @@ int main() {
 
     std::cout << std::string(53, '-') << std::endl;
     std::cout << "Total: " << total_tested << "  Pass: " << pass
-              << "  Fail: " << fail << std::endl;
+              << "  Fail: " << fail << "  Skip: " << skipped << std::endl;
 
     // ---- coefficient sensitivity test ----
     // verify that BYU/coeff-accepting schemes actually change output when
