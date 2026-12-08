@@ -46,6 +46,9 @@
 #include "stencil.h"
 #include "testUtils.h"
 #include "treenode2vtk.h"
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+#include "unzipCenteredFill.h"
+#endif
 #include "wavelet.h"
 
 extern double t_e2e;  // e2e map generation time
@@ -241,6 +244,16 @@ class Mesh {
     std::vector<DendroIntL> m_uiZipPlanUzIdx;
     std::vector<unsigned int> m_uiZipPlanCgIdx;
     bool m_uiZipPlanBuilt = false;
+
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    /** centered 2:1 ghost fill: per-block plans, built on first unzip. */
+    std::vector<CenteredFillBlockPlan> m_uiCFPlan;
+    CenteredFillWeights m_uiCFWeights;
+    bool m_uiCFPlanBuilt = false;
+    bool m_uiCFEnabled   = true;
+    unsigned long m_uiCFFallback = 0;  // targets left with the element value
+    unsigned long m_uiCFShifted  = 0;  // windows moved off center (domain edge, missing data)
+#endif
 
     /** unzip plan: per-element hanging face/edge interpolations
      * (id | cnum<<5) and corner re-gathers applied after an e2n gather. */
@@ -2228,6 +2241,22 @@ class Mesh {
     template <typename T>
     void unzip_scatter_batch(const T *const *ins, T *const *outs,
                              unsigned int n_vars);
+
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    /**@brief build the centered-fill plans (once per mesh; not thread-safe). */
+    void buildCenteredFillPlan();
+    /**@brief overwrite off-lattice 2:1 ghosts of unzipped blocks (blk_filter as in unzip_scatter).
+     * Hooked into unzip_scatter and the batch paths; not the blkIDs or DG unzips. */
+    template <typename T>
+    void applyCenteredFill(const T *in, T *out, unsigned int dof,
+                           int blk_filter = -1);
+    /**@brief runtime switch, for A/B tests within one build (default on). */
+    void setUnzipCenteredFill(bool on) { m_uiCFEnabled = on; }
+    /**@brief number of targets with no available window (kept the element value). */
+    unsigned long getCenteredFillFallbacks() const { return m_uiCFFallback; }
+    /**@brief number of sweep windows moved off center. */
+    unsigned long getCenteredFillShifted() const { return m_uiCFShifted; }
+#endif
 
     /**@brief getElementNodalValues via the unzip plan (identical output). */
     template <typename T>

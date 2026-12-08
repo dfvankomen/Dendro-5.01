@@ -153,6 +153,15 @@ option(DENDRO_UNZIP_OVERLAP
 option(DENDRO_HYBRID_OMP
        "Enable the hybrid OpenMP/MPI path (OpenMP threading on top of MPI; default OFF = MPI-first)"
        OFF)
+# Centered 2:1 ghost fill in unzip (include/unzipCenteredFill.h). Owner: D. Van Komen;
+# becomes default or is removed once BSSN/EM4 runs on it are in (DG unzip not covered).
+option(DENDRO_UNZIP_CENTERED_FILL
+       "Centered stencils for off-lattice ghosts at 2:1 faces in unzip (default OFF = unchanged)"
+       OFF)
+set(DENDRO_UNZIP_CENTERED_DEGREE 8 CACHE STRING "Centered fill degree (even)")
+option(DENDRO_UNZIP_CENTERED_EDGES
+       "Also center edge and corner padding (needs DENDRO_UNZIP_CENTERED_FILL)"
+       OFF)
 option(DENDRO_REPORT_BUILD_CONFIG
        "Emit #pragma message banners at compile time reporting which unzip/SIMD optimizations are active (diagnostic)"
        OFF)
@@ -315,6 +324,9 @@ endif()
 # ==========================
 # DENDRO LIBRARY DEFINITION
 # ==========================
+if(DENDRO_UNZIP_CENTERED_FILL)
+  list(APPEND DENDRO_SRC src/unzipCenteredFill.cpp)
+endif()
 add_library(dendro5 ${DENDRO_SRC} ${FEM_SRC} ${ODE_SRC} ${IO_SRC} ${ZLIB_SRC})
 
 # create an interface library for both dendro5 and dendro5_cuda
@@ -349,6 +361,22 @@ dendro_add_def(DENDRO_UNZIP_SCATTER_FAST DENDRO_UNZIP_SCATTER_FAST)
 dendro_add_def(DENDRO_UNZIP_OMP DENDRO_UNZIP_OMP)
 
 dendro_add_def(DENDRO_TENSOR_SIMD DENDRO_TENSOR_SIMD)
+if(DENDRO_UNZIP_CENTERED_EDGES AND NOT DENDRO_UNZIP_CENTERED_FILL)
+  message(FATAL_ERROR "DENDRO_UNZIP_CENTERED_EDGES needs DENDRO_UNZIP_CENTERED_FILL")
+endif()
+if(DENDRO_UNZIP_CENTERED_FILL)
+  if(NOT DENDRO_UNZIP_CENTERED_DEGREE MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "DENDRO_UNZIP_CENTERED_DEGREE must be an even integer >= 2")
+  endif()
+  math(EXPR _cf_odd "${DENDRO_UNZIP_CENTERED_DEGREE} % 2")
+  if(_cf_odd OR DENDRO_UNZIP_CENTERED_DEGREE LESS 2)
+    message(FATAL_ERROR "DENDRO_UNZIP_CENTERED_DEGREE must be an even integer >= 2")
+  endif()
+  target_compile_definitions(dendro_config INTERFACE DENDRO_UNZIP_CENTERED_FILL
+                             DENDRO_UNZIP_CENTERED_DEGREE=${DENDRO_UNZIP_CENTERED_DEGREE})
+  message(STATUS "Unzip centered fill: degree ${DENDRO_UNZIP_CENTERED_DEGREE}, edges ${DENDRO_UNZIP_CENTERED_EDGES}")
+endif()
+dendro_add_def(DENDRO_UNZIP_CENTERED_EDGES DENDRO_UNZIP_CENTERED_EDGES)
 dendro_add_def(DENDRO_REPORT_BUILD_CONFIG DENDRO_REPORT_BUILD_CONFIG)
 dendro_add_def(DENDRO_ENABLE_HDF5 DENDRO_ENABLE_HDF5)
 
@@ -577,6 +605,9 @@ if(BUILD_DENDRO_EXAMPLES)
   dendro_add_example(benchUnzipGather test/src/benchUnzipGather.cpp)
   dendro_add_example(testUnzipScatterKernels test/src/testUnzipScatterKernels.cpp)
   dendro_add_example(testUnzipExact test/src/testUnzipExact.cpp)
+  if(DENDRO_UNZIP_CENTERED_FILL)
+    dendro_add_example(testUnzipCenteredFill test/src/testUnzipCenteredFill.cpp)
+  endif()
   dendro_add_example(testMeshInvariants test/src/testMeshInvariants.cpp)
   dendro_add_example(testDGScatterMap test/src/testDGScatterMap.cpp)
   # exit 0 and the PASS line both required (see test/expect_pass.cmake)
@@ -620,6 +651,15 @@ if(BUILD_DENDRO_EXAMPLES)
     set_tests_properties(testVTKHDF testVTKHDF_3rank PROPERTIES TIMEOUT 600)
   endif()
   add_test(NAME testUnzipExact COMMAND testUnzipExact 6 1e-3)
+  if(DENDRO_UNZIP_CENTERED_FILL)
+    add_test(NAME testUnzipCenteredFill COMMAND testUnzipCenteredFill 6 1e-3)
+    add_test(NAME testUnzipCenteredFill_3rank
+             COMMAND ${CMAKE_COMMAND}
+                     "-DCMD=${MPIEXEC_EXECUTABLE};${MPIEXEC_NUMPROC_FLAG};3;${MPIEXEC_PREFLAGS};$<TARGET_FILE:testUnzipCenteredFill>;${MPIEXEC_POSTFLAGS};6;1e-3;10"
+                     "-DEXPECT=unzip centered fill: PASS"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
+    set_tests_properties(testUnzipCenteredFill testUnzipCenteredFill_3rank PROPERTIES TIMEOUT 900)
+  endif()
   set_tests_properties(testUnzipExact PROPERTIES TIMEOUT 600)
   # unzip and zip exactness off one rank, the active count part of the expected
   # output: grain 1000000 keeps 2 of 3 ranks active, grain 10 all 4

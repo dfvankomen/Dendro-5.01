@@ -11676,6 +11676,9 @@ void Mesh::unzip_scatter(const T* in, T* out, unsigned int dof,
             }
         }
     }  // omp parallel
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    this->applyCenteredFill(in, out, dof, blk_filter);
+#endif
     return;
 #endif
 
@@ -12015,6 +12018,9 @@ void Mesh::unzip_scatter(const T* in, T* out, unsigned int dof,
             }
         }
     }
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    this->applyCenteredFill(in, out, dof, blk_filter);
+#endif
 }
 
 template <typename T>
@@ -12210,6 +12216,10 @@ void Mesh::unzip_scatter_batch(const T* const* ins, T* const* outs,
             }
         }
     }  // omp parallel
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    for (unsigned int v = 0; v < n_vars; v++)
+        this->applyCenteredFill(ins[v], outs[v], 1);
+#endif
 #endif
 }
 
@@ -12453,6 +12463,10 @@ void Mesh::unzip_scatter_batch_ref(const T* const* ins, T* const* outs,
             last_ele_tls = UINT_MAX;
         }
     }  // omp parallel
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    for (unsigned int v = 0; v < n_vars; v++)
+        this->applyCenteredFill(ins[v], outs[v], 1);
+#endif
 #endif
 }
 
@@ -13674,5 +13688,64 @@ void Mesh::unzipDG(const T* in, T* out, unsigned int dof) {
     // unzip all the blocks.
     this->unzipDG(in, out, blkIDs.data(), blkIDs.size(), dof);
 }
+
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+template <typename T>
+void Mesh::applyCenteredFill(const T* in, T* out, unsigned int dof,
+                             int blk_filter) {
+    if (!m_uiIsActive || !m_uiCFEnabled) return;
+    if (!m_uiCFPlanBuilt) buildCenteredFillPlan();
+    if (m_uiCFPlan.empty()) return;
+    const unsigned int d   = m_uiCFWeights.deg;
+    const unsigned int nPe = m_uiNpE;
+    const std::size_t cgSz = this->getDegOfFreedom();
+    const std::size_t unSz = this->getDegOfFreedomUnZip();
+    const ot::Block* blkList = m_uiLocalBlockList.data();
+    const double* const W    = m_uiCFWeights.w.data();
+    const int* const S0      = m_uiCFWeights.s0.data();
+
+#pragma omp parallel
+    {
+        std::vector<T> box, ev;
+        std::vector<double> im1(nPe), im2(nPe);
+#pragma omp for schedule(dynamic, 1)
+        for (std::size_t pi = 0; pi < m_uiCFPlan.size(); pi++) {
+            const CenteredFillBlockPlan& P = m_uiCFPlan[pi];
+            if (blk_filter >= 0 &&
+                (int)blkList[P.blk].getBlockType() != blk_filter)
+                continue;
+            box.resize((std::size_t)P.bx * P.by * P.bz);
+            ev.resize(P.coarseEle.size() * nPe);
+            const std::size_t stride[3] = {1, P.bx, (std::size_t)P.bx * P.by};
+            for (unsigned int v = 0; v < dof; v++) {
+                T* const ub = out + v * unSz + blkList[P.blk].getOffset();
+                for (std::size_t c = 0; c < P.coarseEle.size(); c++)
+                    this->getElementNodalValues(in + v * cgSz, ev.data() + c * nPe,
+                                                P.coarseEle[c], false,
+                                                im1.data(), im2.data());
+                for (std::size_t g = 0; g < P.gOutBox.size(); g++)
+                    box[P.gOutBox[g]] = ub[P.gOutIdx[g]];
+                for (std::size_t g = 0; g < P.gEleBox.size(); g++)
+                    box[P.gEleBox[g]] = ev[P.gEleSlot[g]];
+                for (int h = 0; h < 3; h++) {
+                    const std::size_t st = stride[h];
+                    for (std::size_t e = 0; e < P.sweepBox[h].size(); e++) {
+                        const unsigned int ws = P.sweepW[h][e];
+                        const double* const w = W + (std::size_t)ws * (d + 1);
+                        const T* src = box.data() + P.sweepBox[h][e] +
+                                       (std::ptrdiff_t)S0[ws] * (std::ptrdiff_t)st;
+                        T acc = 0;
+                        for (unsigned int k = 0; k <= d; k++)
+                            acc += w[k] * src[2 * k * st];
+                        box[P.sweepBox[h][e]] = acc;
+                    }
+                }
+                for (std::size_t t = 0; t < P.tBox.size(); t++)
+                    ub[P.tIdx[t]] = box[P.tBox[t]];
+            }
+        }
+    }
+}
+#endif
 
 }  // namespace ot
