@@ -2254,11 +2254,12 @@ class Mesh {
     template <typename T>
     void applyCenteredFill(const T *const *ins, T *const *outs, unsigned int nv,
                            int blk_filter = -1);
-    /**@brief runtime switch, for A/B tests within one build (default on). */
+    /**@brief runtime switch for A/B tests in one build (default on); goes with the flag. */
     void setUnzipCenteredFill(bool on) { m_uiCFEnabled = on; }
     /**@brief number of targets with no available window (kept the element value). */
     unsigned long getCenteredFillFallbacks() const { return m_uiCFFallback; }
-    /**@brief plan totals: targets, sweep entries, unzip/zipped/hanging gathers, hanging terms, sweep runs. */
+    /**@brief plan totals: [0] targets [1] sweep entries [2] unzip-buffer gathers
+     * [3] zipped gathers [4] hanging gathers [5] hanging terms [6] sweep runs. */
     std::vector<unsigned long> getCenteredFillStats() const {
         std::vector<unsigned long> t(7, 0);
         for (const auto& P : m_uiCFPlan) {

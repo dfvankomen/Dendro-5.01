@@ -158,9 +158,9 @@ option(DENDRO_HYBRID_OMP
 option(DENDRO_UNZIP_CENTERED_FILL
        "Centered stencils for off-lattice ghosts at 2:1 faces in unzip (default OFF = unchanged)"
        OFF)
-set(DENDRO_UNZIP_CENTERED_DEGREE 8 CACHE STRING "Centered fill degree (even)")
+set(DENDRO_UNZIP_CENTERED_DEGREE 8 CACHE STRING "Centered fill degree (even); same lifetime as DENDRO_UNZIP_CENTERED_FILL")
 option(DENDRO_UNZIP_CENTERED_EDGES
-       "Also center edge and corner padding (needs DENDRO_UNZIP_CENTERED_FILL)"
+       "Also center edge and corner padding (needs DENDRO_UNZIP_CENTERED_FILL; same lifetime; partly shifted windows, see the test)"
        OFF)
 option(DENDRO_REPORT_BUILD_CONFIG
        "Emit #pragma message banners at compile time reporting which unzip/SIMD optimizations are active (diagnostic)"

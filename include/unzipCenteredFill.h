@@ -20,12 +20,12 @@ namespace ot {
 struct CenteredFillBlockPlan {
     unsigned int blk = 0;
     unsigned int bx = 0, by = 0, bz = 0;
-    // coarse-lattice inputs: from the block's own unzip buffer ...
+    // lattice inputs from the block's unzip buffer (inside the padded box)
     std::vector<uint32_t> gOutBox, gOutIdx;
     // ... and from coarser elements (nodes outside the padded box)
-    // ... read straight from the zipped vector where that equals the element value ...
+    // lattice inputs outside it, read straight from the zipped vector
     std::vector<uint32_t> gCgBox, gCgIdx;
-    // ... else (hanging nodes) as a sparse combination of zipped values, CSR
+    // lattice inputs at hanging nodes: sparse combinations of zipped values (CSR)
     std::vector<uint32_t> gHBox, gHOff, gHIdx;
     std::vector<double> gHW;
     // sweeps per direction as runs: entries start + e * step (e < len), one weight set

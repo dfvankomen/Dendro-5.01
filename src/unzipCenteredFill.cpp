@@ -17,16 +17,19 @@
 namespace ot {
 
 namespace {
-// sort parallel arrays (a, b) by b: streams the source side of a copy
-void sortBy(std::vector<uint32_t>& a, std::vector<uint32_t>& b) {
-    std::vector<std::pair<uint32_t, uint32_t>> t(a.size());
-    for (size_t i = 0; i < a.size(); i++) t[i] = {b[i], a[i]};
+using Sweep = std::pair<uint32_t, uint16_t>;  // (box position, weight set)
+
+// sort parallel arrays by key: streams the source side of a copy
+void sortBy(std::vector<uint32_t>& val, std::vector<uint32_t>& key) {
+    std::vector<std::pair<uint32_t, uint32_t>> t(val.size());
+    for (size_t i = 0; i < val.size(); i++) t[i] = {key[i], val[i]};
     std::sort(t.begin(), t.end());
-    for (size_t i = 0; i < a.size(); i++) b[i] = t[i].first, a[i] = t[i].second;
+    for (size_t i = 0; i < val.size(); i++) key[i] = t[i].first, val[i] = t[i].second;
 }
 
-// re-index a plan into the bounding box of the positions it touches
-void shrinkBox(CenteredFillBlockPlan& P) {
+// re-index gathers, sweeps and targets into the gathers' bounding box (every
+// sweep output lies between its inputs, so inside it)
+void shrinkBox(CenteredFillBlockPlan& P, std::vector<Sweep>* sw) {
     const long bx = P.bx, by = P.by;
     long lo[3] = {LONG_MAX, LONG_MAX, LONG_MAX}, hi[3] = {-1, -1, -1};
     auto see = [&](long b) {
@@ -42,22 +45,48 @@ void shrinkBox(CenteredFillBlockPlan& P) {
     if (lo[0] == LONG_MAX) return;
     const long nx = hi[0] - lo[0] + 1, ny = hi[1] - lo[1] + 1, nz = hi[2] - lo[2] + 1;
     auto map = [&](long b) {
-        return (uint32_t)((b % bx - lo[0]) + nx * (((b / bx) % by - lo[1]) + ny * (b / (bx * by) - lo[2])));
+        const long q[3] = {b % bx - lo[0], (b / bx) % by - lo[1], b / (bx * by) - lo[2]};
+        assert(q[0] >= 0 && q[0] < nx && q[1] >= 0 && q[1] < ny && q[2] >= 0 && q[2] < nz);
+        return (uint32_t)(q[0] + nx * (q[1] + ny * q[2]));
     };
     for (auto& b : P.gOutBox) b = map(b);
     for (auto& b : P.gCgBox) b = map(b);
     for (auto& b : P.gHBox) b = map(b);
     for (auto& b : P.tBox) b = map(b);
     for (int h = 0; h < 3; h++)
-        for (size_t r = 0; r < P.runStart[h].size(); r++) {
-            const long s0 = P.runStart[h][r];
-            P.runStep[h][r] = map(s0 + P.runStep[h][r]) - map(s0);
-            P.runStart[h][r] = map(s0);
-        }
+        for (auto& e : sw[h]) e.first = map(e.first);
     P.bx = (unsigned int)nx;
     P.by = (unsigned int)ny;
     P.bz = (unsigned int)nz;
 }
+
+// sort each stage by position (a stage-h entry reads only gathers and stages
+// < h) and compress into evenly spaced runs with one weight set
+void buildRuns(CenteredFillBlockPlan& P, std::vector<Sweep>* sw) {
+    for (int h = 0; h < 3; h++) {
+        std::sort(sw[h].begin(), sw[h].end());
+        for (size_t e = 0; e < sw[h].size();) {
+            size_t f = e + 1;
+            const uint32_t step = f < sw[h].size() ? sw[h][f].first - sw[h][e].first : 1;
+            while (f < sw[h].size() && f - e < 65535 && sw[h][f].second == sw[h][e].second &&
+                   sw[h][f].first - sw[h][f - 1].first == step)
+                f++;
+            P.runStart[h].push_back(sw[h][e].first);
+            P.runStep[h].push_back(f - e > 1 ? step : 1);
+            P.runLen[h].push_back((uint16_t)(f - e));
+            P.runW[h].push_back(sw[h][e].second);
+            e = f;
+        }
+    }
+}
+
+// hanging values of one element as sparse weights over zipped indices: probe
+// the element's boundary nodes with unit vectors once, keep nodes that differ
+// from a direct read
+struct HangWeights {
+    std::vector<double> probeVals;
+    std::map<unsigned int, std::vector<std::pair<uint32_t, double>>> w;  // node -> terms
+};
 }  // namespace
 
 void Mesh::buildCenteredFillPlan() {
@@ -96,6 +125,47 @@ void Mesh::buildCenteredFillPlan() {
         probe[i] = (double)(h >> 11) / (double)(1ull << 53) + 0.5;
     }
     std::vector<double> unitv(probe.size(), 0.0);
+    std::map<unsigned int, HangWeights> hang;  // per element, shared across blocks
+    const int eo1 = p + 1;
+    auto hangOf = [&](unsigned int ele, const unsigned int* cg_e) -> HangWeights& {
+        auto f = hang.find(ele);
+        if (f != hang.end()) return f->second;
+        HangWeights& H = hang[ele];
+        H.probeVals.resize(m_uiNpE);
+        this->getElementNodalValues(probe.data(), H.probeVals.data(), ele);
+        std::vector<unsigned int> hn;  // hanging nodes
+        for (unsigned int n = 0; n < m_uiNpE; n++)
+            if (H.probeVals[n] != probe[cg_e[n]]) hn.push_back(n);
+        if (hn.empty()) return H;
+        std::vector<unsigned int> cand;  // zipped indices of the boundary nodes
+        for (int k = 0; k < eo1; k++)
+            for (int j = 0; j < eo1; j++)
+                for (int i = 0; i < eo1; i++)
+                    if (i == 0 || i == p || j == 0 || j == p || k == 0 || k == p)
+                        cand.push_back(cg_e[i + eo1 * (j + eo1 * k)]);
+        std::sort(cand.begin(), cand.end());
+        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+        std::vector<double> v(m_uiNpE);
+        for (unsigned int c : cand) {
+            unitv[c] = 1.0;
+            this->getElementNodalValues(unitv.data(), v.data(), ele);
+            unitv[c] = 0.0;
+            for (unsigned int n : hn)
+                if (v[n] != 0.0) H.w[n].push_back({c, v[n]});
+        }
+        // the weights must reproduce the probe; sums of <= (p+1)^2 O(1) terms,
+        // so 1e-10 is a loose roundoff bound
+        for (unsigned int n : hn) {
+            double chk = 0.0;
+            for (auto& t : H.w[n]) chk += t.second * probe[t.first];
+            if (std::fabs(chk - H.probeVals[n]) > 1e-10) {
+                dendro::logger::error(dendro::logger::Scope{"MESH"},
+                                      "centered fill: hanging weights incomplete");
+                MPI_Abort(m_uiCommGlobal, 1);
+            }
+        }
+        return H;
+    };
     std::vector<unsigned int> eid;
     std::vector<int8_t> memo;      // 0 unvisited, 1 ok, -1 no window
     std::vector<uint16_t> wsel;    // chosen weight set
@@ -269,7 +339,7 @@ void Mesh::buildCenteredFillPlan() {
         srcList.insert(srcList.end(), same.begin(), same.end());
 
         std::vector<uint32_t> eleBox, eleSlot;  // element-sourced lattice inputs
-        std::vector<std::pair<uint32_t, uint16_t>> sw[3];  // sweep entries (box, weights)
+        std::vector<Sweep> sw[3];  // sweep entries per direction
         std::function<void(const int*)> emit = [&](const int* q) {
             const std::size_t bi = bidx(q);
             if (emitted[bi]) return;
@@ -317,84 +387,29 @@ void Mesh::buildCenteredFillPlan() {
                     P.tIdx.push_back((uint32_t)(i + L[0] * (j + L[1] * k)));
                 }
         m_uiCFShifted += shifted;
-        // sweeps: sort by position (stage order alone fixes dependencies), then
-        // compress into evenly spaced runs with one weight set
-        for (int h = 0; h < 3; h++) {
-            std::sort(sw[h].begin(), sw[h].end());
-            for (size_t e = 0; e < sw[h].size();) {
-                size_t f = e + 1;
-                const uint32_t step = f < sw[h].size() ? sw[h][f].first - sw[h][e].first : 1;
-                while (f < sw[h].size() && f - e < 65535 && sw[h][f].second == sw[h][e].second &&
-                       sw[h][f].first - sw[h][f - 1].first == step)
-                    f++;
-                P.runStart[h].push_back(sw[h][e].first);
-                P.runStep[h].push_back(f - e > 1 ? step : 1);
-                P.runLen[h].push_back((uint16_t)(f - e));
-                P.runW[h].push_back(sw[h][e].second);
-                e = f;
+        // direct zipped reads where the probe shows no hanging interpolation, else
+        // the element's cached hanging weights
+        P.gHOff.push_back(0);
+        for (size_t g = 0; g < eleBox.size(); g++) {
+            const unsigned int ele  = srcList[eleSlot[g] / m_uiNpE];
+            const unsigned int node = eleSlot[g] % m_uiNpE;
+            const unsigned int* cg_e = &m_uiE2NMapping_CG[(std::size_t)ele * m_uiNpE];
+            HangWeights& H = hangOf(ele, cg_e);
+            auto it = H.w.find(node);
+            if (it == H.w.end()) {
+                P.gCgBox.push_back(eleBox[g]);
+                P.gCgIdx.push_back(cg_e[node]);
+                continue;
             }
-        }
-        // direct zipped reads where the probe shows no hanging interpolation; hanging
-        // values are linear in the element's face/edge nodes: probe those with unit vectors
-        {
-            std::map<unsigned int, std::vector<double>> ev;
-            P.gHOff.push_back(0);
-            const int eo1 = p + 1;
-            for (size_t g = 0; g < eleBox.size(); g++) {
-                const unsigned int ele  = srcList[eleSlot[g] / m_uiNpE];
-                const unsigned int node = eleSlot[g] % m_uiNpE;
-                auto it = ev.find(ele);
-                if (it == ev.end()) {
-                    std::vector<double> v(m_uiNpE);
-                    this->getElementNodalValues(probe.data(), v.data(), ele);
-                    it = ev.emplace(ele, std::move(v)).first;
-                }
-                const unsigned int* cg_e = &m_uiE2NMapping_CG[(std::size_t)ele * m_uiNpE];
-                if (it->second[node] == probe[cg_e[node]]) {
-                    P.gCgBox.push_back(eleBox[g]);
-                    P.gCgIdx.push_back(cg_e[node]);
-                    continue;
-                }
-                // candidates: nodes on every boundary face of the element holding this node
-                const int ni[3] = {(int)node % eo1, (int)(node / eo1) % eo1,
-                                   (int)(node / (eo1 * eo1))};
-                std::vector<unsigned int> cand;
-                for (int a = 0; a < 3; a++) {
-                    if (ni[a] != 0 && ni[a] != p) continue;
-                    for (int u = 0; u < eo1; u++)
-                        for (int w = 0; w < eo1; w++) {
-                            int m[3];
-                            m[a]           = ni[a];
-                            m[(a + 1) % 3] = u;
-                            m[(a + 2) % 3] = w;
-                            cand.push_back(cg_e[m[0] + eo1 * (m[1] + eo1 * m[2])]);
-                        }
-                }
-                std::sort(cand.begin(), cand.end());
-                cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
-                std::vector<double> v(m_uiNpE);
-                double check = 0.0;
-                for (unsigned int c : cand) {
-                    unitv[c] = 1.0;
-                    this->getElementNodalValues(unitv.data(), v.data(), ele);
-                    unitv[c] = 0.0;
-                    if (v[node] != 0.0) {
-                        P.gHIdx.push_back(c);
-                        P.gHW.push_back(v[node]);
-                        check += v[node] * probe[c];
-                    }
-                }
-                // the candidate set must reproduce the probe value
-                if (std::fabs(check - it->second[node]) > 1e-12 * (1.0 + std::fabs(check))) {
-                    dendro::logger::error(dendro::logger::Scope{"MESH"},
-                                          "centered fill: hanging weights incomplete");
-                    MPI_Abort(m_uiCommGlobal, 1);
-                }
-                P.gHBox.push_back(eleBox[g]);
-                P.gHOff.push_back((uint32_t)P.gHIdx.size());
+            for (auto& t : it->second) {
+                P.gHIdx.push_back(t.first);
+                P.gHW.push_back(t.second);
             }
+            P.gHBox.push_back(eleBox[g]);
+            P.gHOff.push_back((uint32_t)P.gHIdx.size());
         }
-        shrinkBox(P);
+        shrinkBox(P, sw);
+        buildRuns(P, sw);
         sortBy(P.gOutBox, P.gOutIdx);
         sortBy(P.gCgBox, P.gCgIdx);
         sortBy(P.tBox, P.tIdx);
