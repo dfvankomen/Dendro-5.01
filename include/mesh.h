@@ -2250,10 +2250,29 @@ class Mesh {
     template <typename T>
     void applyCenteredFill(const T *in, T *out, unsigned int dof,
                            int blk_filter = -1);
+    /**@brief same, for nv variables at separate addresses (the batch unzip). */
+    template <typename T>
+    void applyCenteredFill(const T *const *ins, T *const *outs, unsigned int nv,
+                           int blk_filter = -1);
     /**@brief runtime switch, for A/B tests within one build (default on). */
     void setUnzipCenteredFill(bool on) { m_uiCFEnabled = on; }
     /**@brief number of targets with no available window (kept the element value). */
     unsigned long getCenteredFillFallbacks() const { return m_uiCFFallback; }
+    /**@brief plan totals: targets, sweep entries, unzip/zipped/hanging gathers, hanging terms, sweep runs. */
+    std::vector<unsigned long> getCenteredFillStats() const {
+        std::vector<unsigned long> t(7, 0);
+        for (const auto& P : m_uiCFPlan) {
+            t[0] += P.tBox.size();
+            for (int h = 0; h < 3; h++)
+                for (auto l : P.runLen[h]) t[1] += l;
+            t[6] += P.runLen[0].size() + P.runLen[1].size() + P.runLen[2].size();
+            t[2] += P.gOutBox.size();
+            t[3] += P.gCgBox.size();
+            t[4] += P.gHBox.size();
+            t[5] += P.gHIdx.size();
+        }
+        return t;
+    }
     /**@brief number of sweep windows moved off center. */
     unsigned long getCenteredFillShifted() const { return m_uiCFShifted; }
 #endif

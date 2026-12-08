@@ -23,11 +23,14 @@ struct CenteredFillBlockPlan {
     // coarse-lattice inputs: from the block's own unzip buffer ...
     std::vector<uint32_t> gOutBox, gOutIdx;
     // ... and from coarser elements (nodes outside the padded box)
-    std::vector<unsigned int> coarseEle;
-    std::vector<uint32_t> gEleBox, gEleSlot;  // slot = coarse list index * nPe + node
-    // sweep entries per direction: box position and weight-set id
-    std::vector<uint32_t> sweepBox[3];
-    std::vector<uint16_t> sweepW[3];
+    // ... read straight from the zipped vector where that equals the element value ...
+    std::vector<uint32_t> gCgBox, gCgIdx;
+    // ... else (hanging nodes) as a sparse combination of zipped values, CSR
+    std::vector<uint32_t> gHBox, gHOff, gHIdx;
+    std::vector<double> gHW;
+    // sweeps per direction as runs: entries start + e * step (e < len), one weight set
+    std::vector<uint32_t> runStart[3], runStep[3];
+    std::vector<uint16_t> runLen[3], runW[3];
     // results copied back: box position -> unzip offset within the block
     std::vector<uint32_t> tBox, tIdx;
 };

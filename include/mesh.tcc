@@ -12217,8 +12217,7 @@ void Mesh::unzip_scatter_batch(const T* const* ins, T* const* outs,
         }
     }  // omp parallel
 #ifdef DENDRO_UNZIP_CENTERED_FILL
-    for (unsigned int v = 0; v < n_vars; v++)
-        this->applyCenteredFill(ins[v], outs[v], 1);
+    this->applyCenteredFill(ins, outs, n_vars);
 #endif
 #endif
 }
@@ -12464,8 +12463,7 @@ void Mesh::unzip_scatter_batch_ref(const T* const* ins, T* const* outs,
         }
     }  // omp parallel
 #ifdef DENDRO_UNZIP_CENTERED_FILL
-    for (unsigned int v = 0; v < n_vars; v++)
-        this->applyCenteredFill(ins[v], outs[v], 1);
+    this->applyCenteredFill(ins, outs, n_vars);
 #endif
 #endif
 }
@@ -13693,55 +13691,89 @@ void Mesh::unzipDG(const T* in, T* out, unsigned int dof) {
 template <typename T>
 void Mesh::applyCenteredFill(const T* in, T* out, unsigned int dof,
                              int blk_filter) {
-    if (!m_uiIsActive || !m_uiCFEnabled) return;
-    if (!m_uiCFPlanBuilt) buildCenteredFillPlan();
-    if (m_uiCFPlan.empty()) return;
-    const unsigned int d   = m_uiCFWeights.deg;
-    const unsigned int nPe = m_uiNpE;
     const std::size_t cgSz = this->getDegOfFreedom();
     const std::size_t unSz = this->getDegOfFreedomUnZip();
-    const ot::Block* blkList = m_uiLocalBlockList.data();
-    const double* const W    = m_uiCFWeights.w.data();
-    const int* const S0      = m_uiCFWeights.s0.data();
+    std::vector<const T*> ins(dof);
+    std::vector<T*> outs(dof);
+    for (unsigned int v = 0; v < dof; v++) {
+        ins[v]  = in + v * cgSz;
+        outs[v] = out + v * unSz;
+    }
+    this->applyCenteredFill(ins.data(), outs.data(), dof, blk_filter);
+}
+
+template <typename T>
+void Mesh::applyCenteredFill(const T* const* ins, T* const* outs,
+                             unsigned int nv, int blk_filter) {
+    if (!m_uiIsActive || !m_uiCFEnabled || nv == 0) return;
+    if (!m_uiCFPlanBuilt) buildCenteredFillPlan();
+    if (m_uiCFPlan.empty()) return;
+    constexpr unsigned int VB = 4;  // variables per pass: the inner SIMD lane
+    const unsigned int d      = m_uiCFWeights.deg;
+    const ot::Block* blkList  = m_uiLocalBlockList.data();
+    const double* const W     = m_uiCFWeights.w.data();
+    const int* const S0       = m_uiCFWeights.s0.data();
 
 #pragma omp parallel
     {
-        std::vector<T> box, ev;
-        std::vector<double> im1(nPe), im2(nPe);
+        std::vector<T> box;
 #pragma omp for schedule(dynamic, 1)
         for (std::size_t pi = 0; pi < m_uiCFPlan.size(); pi++) {
             const CenteredFillBlockPlan& P = m_uiCFPlan[pi];
             if (blk_filter >= 0 &&
                 (int)blkList[P.blk].getBlockType() != blk_filter)
                 continue;
-            box.resize((std::size_t)P.bx * P.by * P.bz);
-            ev.resize(P.coarseEle.size() * nPe);
-            const std::size_t stride[3] = {1, P.bx, (std::size_t)P.bx * P.by};
-            for (unsigned int v = 0; v < dof; v++) {
-                T* const ub = out + v * unSz + blkList[P.blk].getOffset();
-                for (std::size_t c = 0; c < P.coarseEle.size(); c++)
-                    this->getElementNodalValues(in + v * cgSz, ev.data() + c * nPe,
-                                                P.coarseEle[c], false,
-                                                im1.data(), im2.data());
-                for (std::size_t g = 0; g < P.gOutBox.size(); g++)
-                    box[P.gOutBox[g]] = ub[P.gOutIdx[g]];
-                for (std::size_t g = 0; g < P.gEleBox.size(); g++)
-                    box[P.gEleBox[g]] = ev[P.gEleSlot[g]];
+            box.resize((std::size_t)P.bx * P.by * P.bz * VB);
+            T* const bx               = box.data();
+            const std::ptrdiff_t stride[3] = {1, (std::ptrdiff_t)P.bx,
+                                              (std::ptrdiff_t)P.bx * P.by};
+            const std::size_t off = blkList[P.blk].getOffset();
+            for (unsigned int v0 = 0; v0 < nv; v0 += VB) {
+                const unsigned int vb = std::min(VB, nv - v0);
+                const T* iv[VB];
+                T* ov[VB];
+                for (unsigned int v = 0; v < VB; v++) {  // spare lanes repeat the last
+                    iv[v] = ins[v0 + std::min(v, vb - 1)];
+                    ov[v] = outs[v0 + std::min(v, vb - 1)] + off;
+                }
+                for (std::size_t g = 0; g < P.gOutBox.size(); g++) {
+                    T* const b = bx + (std::size_t)P.gOutBox[g] * VB;
+                    for (unsigned int v = 0; v < VB; v++) b[v] = ov[v][P.gOutIdx[g]];
+                }
+                for (std::size_t g = 0; g < P.gCgBox.size(); g++) {
+                    T* const b = bx + (std::size_t)P.gCgBox[g] * VB;
+                    for (unsigned int v = 0; v < VB; v++) b[v] = iv[v][P.gCgIdx[g]];
+                }
+                for (std::size_t g = 0; g < P.gHBox.size(); g++) {
+                    T acc[VB] = {};
+                    for (uint32_t c = P.gHOff[g]; c < P.gHOff[g + 1]; c++)
+                        for (unsigned int v = 0; v < VB; v++)
+                            acc[v] += P.gHW[c] * iv[v][P.gHIdx[c]];
+                    T* const b = bx + (std::size_t)P.gHBox[g] * VB;
+                    for (unsigned int v = 0; v < VB; v++) b[v] = acc[v];
+                }
                 for (int h = 0; h < 3; h++) {
-                    const std::size_t st = stride[h];
-                    for (std::size_t e = 0; e < P.sweepBox[h].size(); e++) {
-                        const unsigned int ws = P.sweepW[h][e];
+                    const std::ptrdiff_t st2 = 2 * stride[h] * (std::ptrdiff_t)VB;
+                    for (std::size_t r = 0; r < P.runStart[h].size(); r++) {
+                        const unsigned int ws = P.runW[h][r];
                         const double* const w = W + (std::size_t)ws * (d + 1);
-                        const T* src = box.data() + P.sweepBox[h][e] +
-                                       (std::ptrdiff_t)S0[ws] * (std::ptrdiff_t)st;
-                        T acc = 0;
-                        for (unsigned int k = 0; k <= d; k++)
-                            acc += w[k] * src[2 * k * st];
-                        box[P.sweepBox[h][e]] = acc;
+                        const std::size_t stp = (std::size_t)P.runStep[h][r] * VB;
+                        T* dst = bx + (std::size_t)P.runStart[h][r] * VB;
+                        const std::ptrdiff_t s0 = (std::ptrdiff_t)S0[ws] * stride[h] * VB;
+                        for (unsigned int e = 0; e < P.runLen[h][r]; e++, dst += stp) {
+                            const T* src = dst + s0;
+                            T acc[VB] = {};
+                            for (unsigned int k = 0; k <= d; k++, src += st2)
+#pragma omp simd
+                                for (unsigned int v = 0; v < VB; v++) acc[v] += w[k] * src[v];
+                            for (unsigned int v = 0; v < VB; v++) dst[v] = acc[v];
+                        }
                     }
                 }
-                for (std::size_t t = 0; t < P.tBox.size(); t++)
-                    ub[P.tIdx[t]] = box[P.tBox[t]];
+                for (std::size_t t = 0; t < P.tBox.size(); t++) {
+                    const T* const b = bx + (std::size_t)P.tBox[t] * VB;
+                    for (unsigned int v = 0; v < vb; v++) ov[v][P.tIdx[t]] = b[v];
+                }
             }
         }
     }

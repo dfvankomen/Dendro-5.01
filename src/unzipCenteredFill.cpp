@@ -9,9 +9,56 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <climits>
 #include <functional>
+#include <cmath>
+#include <map>
 
 namespace ot {
+
+namespace {
+// sort parallel arrays (a, b) by b: streams the source side of a copy
+void sortBy(std::vector<uint32_t>& a, std::vector<uint32_t>& b) {
+    std::vector<std::pair<uint32_t, uint32_t>> t(a.size());
+    for (size_t i = 0; i < a.size(); i++) t[i] = {b[i], a[i]};
+    std::sort(t.begin(), t.end());
+    for (size_t i = 0; i < a.size(); i++) b[i] = t[i].first, a[i] = t[i].second;
+}
+
+// re-index a plan into the bounding box of the positions it touches
+void shrinkBox(CenteredFillBlockPlan& P) {
+    const long bx = P.bx, by = P.by;
+    long lo[3] = {LONG_MAX, LONG_MAX, LONG_MAX}, hi[3] = {-1, -1, -1};
+    auto see = [&](long b) {
+        const long q[3] = {b % bx, (b / bx) % by, b / (bx * by)};
+        for (int a = 0; a < 3; a++) {
+            lo[a] = std::min(lo[a], q[a]);
+            hi[a] = std::max(hi[a], q[a]);
+        }
+    };
+    for (auto b : P.gOutBox) see(b);
+    for (auto b : P.gCgBox) see(b);
+    for (auto b : P.gHBox) see(b);
+    if (lo[0] == LONG_MAX) return;
+    const long nx = hi[0] - lo[0] + 1, ny = hi[1] - lo[1] + 1, nz = hi[2] - lo[2] + 1;
+    auto map = [&](long b) {
+        return (uint32_t)((b % bx - lo[0]) + nx * (((b / bx) % by - lo[1]) + ny * (b / (bx * by) - lo[2])));
+    };
+    for (auto& b : P.gOutBox) b = map(b);
+    for (auto& b : P.gCgBox) b = map(b);
+    for (auto& b : P.gHBox) b = map(b);
+    for (auto& b : P.tBox) b = map(b);
+    for (int h = 0; h < 3; h++)
+        for (size_t r = 0; r < P.runStart[h].size(); r++) {
+            const long s0 = P.runStart[h][r];
+            P.runStep[h][r] = map(s0 + P.runStep[h][r]) - map(s0);
+            P.runStart[h][r] = map(s0);
+        }
+    P.bx = (unsigned int)nx;
+    P.by = (unsigned int)ny;
+    P.bz = (unsigned int)nz;
+}
+}  // namespace
 
 void Mesh::buildCenteredFillPlan() {
     m_uiCFPlan.clear();
@@ -39,6 +86,16 @@ void Mesh::buildCenteredFillPlan() {
     const ot::TreeNode* pNodes = m_uiAllElements.data();
     const int np1              = p + 1;
 
+    // random zipped vector: a direct read equals the element value only off hanging nodes
+    std::vector<double> probe(this->getDegOfFreedom());
+    for (std::size_t i = 0; i < probe.size(); i++) {
+        uint64_t h = (i + 1) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 31;
+        h *= 0xBF58476D1CE4E5B9ull;
+        h ^= h >> 29;
+        probe[i] = (double)(h >> 11) / (double)(1ull << 53) + 0.5;
+    }
+    std::vector<double> unitv(probe.size(), 0.0);
     std::vector<unsigned int> eid;
     std::vector<int8_t> memo;      // 0 unvisited, 1 ok, -1 no window
     std::vector<uint16_t> wsel;    // chosen weight set
@@ -208,9 +265,11 @@ void Mesh::buildCenteredFillPlan() {
         P.bx = bdim[0];
         P.by = bdim[1];
         P.bz = bdim[2];
-        P.coarseEle = coarse;
-        P.coarseEle.insert(P.coarseEle.end(), same.begin(), same.end());
+        std::vector<unsigned int> srcList = coarse;
+        srcList.insert(srcList.end(), same.begin(), same.end());
 
+        std::vector<uint32_t> eleBox, eleSlot;  // element-sourced lattice inputs
+        std::vector<std::pair<uint32_t, uint16_t>> sw[3];  // sweep entries (box, weights)
         std::function<void(const int*)> emit = [&](const int* q) {
             const std::size_t bi = bidx(q);
             if (emitted[bi]) return;
@@ -225,8 +284,8 @@ void Mesh::buildCenteredFillPlan() {
                                                    L[0] * ((q[1] + PW) +
                                                            L[1] * (q[2] + PW))));
                 } else {
-                    P.gEleBox.push_back((uint32_t)bi);
-                    P.gEleSlot.push_back((uint32_t)srcEle[bi]);
+                    eleBox.push_back((uint32_t)bi);
+                    eleSlot.push_back((uint32_t)srcEle[bi]);
                 }
                 return;
             }
@@ -236,8 +295,7 @@ void Mesh::buildCenteredFillPlan() {
                 r[h] += s0 + 2 * j;
                 emit(r);
             }
-            P.sweepBox[h].push_back((uint32_t)bi);
-            P.sweepW[h].push_back(wsel[bi]);
+            sw[h].push_back({(uint32_t)bi, wsel[bi]});
         };
 
         for (int k = 0; k < L[2]; k++)
@@ -259,6 +317,87 @@ void Mesh::buildCenteredFillPlan() {
                     P.tIdx.push_back((uint32_t)(i + L[0] * (j + L[1] * k)));
                 }
         m_uiCFShifted += shifted;
+        // sweeps: sort by position (stage order alone fixes dependencies), then
+        // compress into evenly spaced runs with one weight set
+        for (int h = 0; h < 3; h++) {
+            std::sort(sw[h].begin(), sw[h].end());
+            for (size_t e = 0; e < sw[h].size();) {
+                size_t f = e + 1;
+                const uint32_t step = f < sw[h].size() ? sw[h][f].first - sw[h][e].first : 1;
+                while (f < sw[h].size() && f - e < 65535 && sw[h][f].second == sw[h][e].second &&
+                       sw[h][f].first - sw[h][f - 1].first == step)
+                    f++;
+                P.runStart[h].push_back(sw[h][e].first);
+                P.runStep[h].push_back(f - e > 1 ? step : 1);
+                P.runLen[h].push_back((uint16_t)(f - e));
+                P.runW[h].push_back(sw[h][e].second);
+                e = f;
+            }
+        }
+        // direct zipped reads where the probe shows no hanging interpolation; hanging
+        // values are linear in the element's face/edge nodes: probe those with unit vectors
+        {
+            std::map<unsigned int, std::vector<double>> ev;
+            P.gHOff.push_back(0);
+            const int eo1 = p + 1;
+            for (size_t g = 0; g < eleBox.size(); g++) {
+                const unsigned int ele  = srcList[eleSlot[g] / m_uiNpE];
+                const unsigned int node = eleSlot[g] % m_uiNpE;
+                auto it = ev.find(ele);
+                if (it == ev.end()) {
+                    std::vector<double> v(m_uiNpE);
+                    this->getElementNodalValues(probe.data(), v.data(), ele);
+                    it = ev.emplace(ele, std::move(v)).first;
+                }
+                const unsigned int* cg_e = &m_uiE2NMapping_CG[(std::size_t)ele * m_uiNpE];
+                if (it->second[node] == probe[cg_e[node]]) {
+                    P.gCgBox.push_back(eleBox[g]);
+                    P.gCgIdx.push_back(cg_e[node]);
+                    continue;
+                }
+                // candidates: nodes on every boundary face of the element holding this node
+                const int ni[3] = {(int)node % eo1, (int)(node / eo1) % eo1,
+                                   (int)(node / (eo1 * eo1))};
+                std::vector<unsigned int> cand;
+                for (int a = 0; a < 3; a++) {
+                    if (ni[a] != 0 && ni[a] != p) continue;
+                    for (int u = 0; u < eo1; u++)
+                        for (int w = 0; w < eo1; w++) {
+                            int m[3];
+                            m[a]           = ni[a];
+                            m[(a + 1) % 3] = u;
+                            m[(a + 2) % 3] = w;
+                            cand.push_back(cg_e[m[0] + eo1 * (m[1] + eo1 * m[2])]);
+                        }
+                }
+                std::sort(cand.begin(), cand.end());
+                cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+                std::vector<double> v(m_uiNpE);
+                double check = 0.0;
+                for (unsigned int c : cand) {
+                    unitv[c] = 1.0;
+                    this->getElementNodalValues(unitv.data(), v.data(), ele);
+                    unitv[c] = 0.0;
+                    if (v[node] != 0.0) {
+                        P.gHIdx.push_back(c);
+                        P.gHW.push_back(v[node]);
+                        check += v[node] * probe[c];
+                    }
+                }
+                // the candidate set must reproduce the probe value
+                if (std::fabs(check - it->second[node]) > 1e-12 * (1.0 + std::fabs(check))) {
+                    dendro::logger::error(dendro::logger::Scope{"MESH"},
+                                          "centered fill: hanging weights incomplete");
+                    MPI_Abort(m_uiCommGlobal, 1);
+                }
+                P.gHBox.push_back(eleBox[g]);
+                P.gHOff.push_back((uint32_t)P.gHIdx.size());
+            }
+        }
+        shrinkBox(P);
+        sortBy(P.gOutBox, P.gOutIdx);
+        sortBy(P.gCgBox, P.gCgIdx);
+        sortBy(P.tBox, P.tIdx);
         if (!P.tBox.empty()) m_uiCFPlan.push_back(std::move(P));
     }
 }
