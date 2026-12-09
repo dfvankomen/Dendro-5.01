@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <cmath>
+#include <iostream>
 
 #include "grUtils.h"
 #include "parameters.h"
@@ -576,8 +577,10 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
     FILE *write_ptr;
     write_ptr = fopen(fName, "wb");  // w for write, b for binary
     if (write_ptr == NULL) {
-        printf("tpid solver data write failed\n");
-        return;
+        fprintf(stderr,
+                "ERROR: could not open '%s' for writing the TPID solver data.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
     }
 
     fwrite(&ntotal, sizeof(int), 1, write_ptr);
@@ -631,6 +634,17 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
     return;
 }
 
+static void TPReadChecked(double *dst, size_t count, FILE *fp,
+                          const char *fName) {
+    if (fread(dst, sizeof(double), count, fp) != count) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' is truncated. Rerun the tpid "
+                "solve.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+}
+
 void TPRestore(CCTK_REAL *&F, derivs &u, derivs &v, derivs &cf_v,
                const char *fprefix, bool mpi_bcast) {
     int rank, npes;
@@ -642,57 +656,63 @@ void TPRestore(CCTK_REAL *&F, derivs &u, derivs &v, derivs &cf_v,
 
     int ntotal;
     FILE *read_ptr;
-    size_t fr_st = 0;
-
     read_ptr = fopen(fName, "rb");  // w for write, b for binary
     if (read_ptr == NULL) {
-        printf("tpid solver data read failed\n");
-        return;
+        // The caller uses F, u, v and cf_v unconditionally after this returns.
+        fprintf(stderr,
+                "ERROR: could not open TPID solver data '%s'. Run the tpid "
+                "solve first or check tpid_file_prefix.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
     }
 
     if (mpi_bcast) MPI_Barrier(TP_MPI_COMM);
     if (!rank && mpi_bcast) std::cout << "TPID data read begin: " << std::endl;
 
-    fr_st = fread(&ntotal, sizeof(int), 1, read_ptr);
+    if (fread(&ntotal, sizeof(int), 1, read_ptr) != 1 || ntotal < 2) {
+        fprintf(stderr, "ERROR: TPID solver data '%s' has no valid header.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
 
     F = dvector(0, ntotal - 1);
     TCP_allocate_derivs(&u, ntotal);
     TCP_allocate_derivs(&v, ntotal);
     TCP_allocate_derivs(&cf_v, ntotal);
 
-    fr_st = fread(F, sizeof(double), ntotal - 1, read_ptr);
-    fr_st = fread(u.d0, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d1, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d2, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d3, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d11, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d12, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d13, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d22, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d23, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d33, sizeof(double), ntotal, read_ptr);
+    TPReadChecked(F, ntotal - 1, read_ptr, fName);
+    TPReadChecked(u.d0, ntotal, read_ptr, fName);
+    TPReadChecked(u.d1, ntotal, read_ptr, fName);
+    TPReadChecked(u.d2, ntotal, read_ptr, fName);
+    TPReadChecked(u.d3, ntotal, read_ptr, fName);
+    TPReadChecked(u.d11, ntotal, read_ptr, fName);
+    TPReadChecked(u.d12, ntotal, read_ptr, fName);
+    TPReadChecked(u.d13, ntotal, read_ptr, fName);
+    TPReadChecked(u.d22, ntotal, read_ptr, fName);
+    TPReadChecked(u.d23, ntotal, read_ptr, fName);
+    TPReadChecked(u.d33, ntotal, read_ptr, fName);
 
-    fr_st = fread(v.d0, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d1, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d2, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d3, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d11, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d12, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d13, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d22, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d23, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d33, sizeof(double), ntotal, read_ptr);
+    TPReadChecked(v.d0, ntotal, read_ptr, fName);
+    TPReadChecked(v.d1, ntotal, read_ptr, fName);
+    TPReadChecked(v.d2, ntotal, read_ptr, fName);
+    TPReadChecked(v.d3, ntotal, read_ptr, fName);
+    TPReadChecked(v.d11, ntotal, read_ptr, fName);
+    TPReadChecked(v.d12, ntotal, read_ptr, fName);
+    TPReadChecked(v.d13, ntotal, read_ptr, fName);
+    TPReadChecked(v.d22, ntotal, read_ptr, fName);
+    TPReadChecked(v.d23, ntotal, read_ptr, fName);
+    TPReadChecked(v.d33, ntotal, read_ptr, fName);
 
-    fr_st = fread(cf_v.d0, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d1, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d2, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d3, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d11, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d12, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d13, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d22, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d23, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d33, sizeof(double), ntotal, read_ptr);
+    TPReadChecked(cf_v.d0, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d1, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d2, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d3, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d11, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d12, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d13, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d22, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d23, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d33, ntotal, read_ptr, fName);
 
     if (mpi_bcast) MPI_Barrier(TP_MPI_COMM);
     if (!rank && mpi_bcast)
