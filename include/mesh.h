@@ -2276,7 +2276,7 @@ class Mesh {
         return t;
     }
     /**@brief plan build seconds: [0] total [1] setup/assign [2] lattice sources [3] solve+emit
-     * [4] gather conversion [5] of which hanging-weight probing [6] shrink+runs [7] sorts. */
+     * [4] gather conversion [5] of which element probing and hanging weights [6] shrink+runs [7] sorts. */
     const double* getCenteredFillBuildTimes() const { return m_uiCFBuildT; }
     /**@brief number of sweep windows moved off center. */
     unsigned long getCenteredFillShifted() const { return m_uiCFShifted; }

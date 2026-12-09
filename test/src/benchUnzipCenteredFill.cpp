@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
         const double* b = mesh->getCenteredFillBuildTimes();
         if (!rank)
             std::printf("plan build %s: total %.4f | setup %.4f sources %.4f solve+emit %.4f "
-                        "gather-conv %.4f (hang probe %.4f) shrink+runs %.4f sorts %.4f\n",
+                        "gather-conv %.4f (probe+hang %.4f) shrink+runs %.4f sorts %.4f\n",
                         tag, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
     };
     printBuild("first (cold)");

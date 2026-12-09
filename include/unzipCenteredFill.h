@@ -74,7 +74,7 @@ struct CenteredFillWeights {
 /** Replay kernels: scratch box laid out [position][L], L variables per pass (one SIMD register). */
 namespace cf {
 
-/** Portable lanes, same sums as the old scalar loop; SIMD lanes fuse the FMA (roundoff-level change). */
+/** Portable lanes: a*b + c as separate multiply and add; SIMD lanes fuse it (results differ at roundoff). */
 template <class T>
 struct Lanes {
     static constexpr unsigned L = 4;
@@ -103,7 +103,7 @@ struct Lanes {
 
 #if defined(DENDRO_CF_AVX512) || defined(DENDRO_CF_AVX2)
 #ifndef DENDRO_CF_NR
-// TODO(dvk): fix NR once BYU/laptop timings pick one, then drop the switch
+// TODO: fix NR once BYU/laptop timings pick one, then drop the switch
 #define DENDRO_CF_NR 1  // registers per position (variables per pass = NR * register width)
 #endif
 #if defined(DENDRO_CF_AVX512)
