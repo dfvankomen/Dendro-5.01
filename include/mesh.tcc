@@ -13708,8 +13708,8 @@ void Mesh::applyCenteredFill(const T* const* ins, T* const* outs,
     if (!m_uiIsActive || !m_uiCFEnabled || nv == 0) return;
     if (!m_uiCFPlanBuilt) buildCenteredFillPlan();
     if (m_uiCFPlan.empty()) return;
-    constexpr unsigned int VB = 4;  // variables per pass: the inner SIMD lane
-    const unsigned int d      = m_uiCFWeights.deg;
+    typedef cf::Lanes<T> K;
+    constexpr unsigned int VB = K::L;  // variables per pass: the inner SIMD lane
     const ot::Block* blkList  = m_uiLocalBlockList.data();
     const double* const W     = m_uiCFWeights.w.data();
     const int* const S0       = m_uiCFWeights.s0.data();
@@ -13719,7 +13719,7 @@ void Mesh::applyCenteredFill(const T* const* ins, T* const* outs,
 #pragma omp parallel
 #endif
     {
-        std::vector<T> box;
+        std::vector<T> boxStore;
 #if defined(DENDRO_UNZIP_OMP)
 #pragma omp for schedule(dynamic, 1)
 #endif
@@ -13728,57 +13728,18 @@ void Mesh::applyCenteredFill(const T* const* ins, T* const* outs,
             if (blk_filter >= 0 &&
                 (int)blkList[P.blk].getBlockType() != blk_filter)
                 continue;
-            box.resize((std::size_t)P.bx * P.by * P.bz * VB);
-            T* const bx               = box.data();
-            const std::ptrdiff_t stride[3] = {1, (std::ptrdiff_t)P.bx,
-                                              (std::ptrdiff_t)P.bx * P.by};
+            boxStore.resize((std::size_t)P.bx * P.by * P.bz * VB + 64 / sizeof(T));
+            T* const box = (T*)(((std::uintptr_t)boxStore.data() + 63) & ~(std::uintptr_t)63);
             const std::size_t off = blkList[P.blk].getOffset();
             for (unsigned int v0 = 0; v0 < nv; v0 += VB) {
                 const unsigned int vb = std::min(VB, nv - v0);
                 const T* iv[VB];
                 T* ov[VB];
                 for (unsigned int v = 0; v < VB; v++) {  // spare lanes repeat the last
-                    iv[v] = ins[v0 + std::min(v, vb - 1)];
-                    ov[v] = outs[v0 + std::min(v, vb - 1)] + off;
+                    iv[v]  = ins[v0 + std::min(v, vb - 1)];
+                    ov[v]  = outs[v0 + std::min(v, vb - 1)] + off;
                 }
-                for (std::size_t g = 0; g < P.gOutBox.size(); g++) {
-                    T* const b = bx + (std::size_t)P.gOutBox[g] * VB;
-                    for (unsigned int v = 0; v < VB; v++) b[v] = ov[v][P.gOutIdx[g]];
-                }
-                for (std::size_t g = 0; g < P.gCgBox.size(); g++) {
-                    T* const b = bx + (std::size_t)P.gCgBox[g] * VB;
-                    for (unsigned int v = 0; v < VB; v++) b[v] = iv[v][P.gCgIdx[g]];
-                }
-                for (std::size_t g = 0; g < P.gHBox.size(); g++) {
-                    T acc[VB] = {};
-                    for (uint32_t c = P.gHOff[g]; c < P.gHOff[g + 1]; c++)
-                        for (unsigned int v = 0; v < VB; v++)
-                            acc[v] += P.gHW[c] * iv[v][P.gHIdx[c]];
-                    T* const b = bx + (std::size_t)P.gHBox[g] * VB;
-                    for (unsigned int v = 0; v < VB; v++) b[v] = acc[v];
-                }
-                for (int h = 0; h < 3; h++) {
-                    const std::ptrdiff_t st2 = 2 * stride[h] * (std::ptrdiff_t)VB;
-                    for (std::size_t r = 0; r < P.runStart[h].size(); r++) {
-                        const unsigned int ws = P.runW[h][r];
-                        const double* const w = W + (std::size_t)ws * (d + 1);
-                        const std::size_t stp = (std::size_t)P.runStep[h][r] * VB;
-                        T* dst = bx + (std::size_t)P.runStart[h][r] * VB;
-                        const std::ptrdiff_t s0 = (std::ptrdiff_t)S0[ws] * stride[h] * VB;
-                        for (unsigned int e = 0; e < P.runLen[h][r]; e++, dst += stp) {
-                            const T* src = dst + s0;
-                            T acc[VB] = {};
-                            for (unsigned int k = 0; k <= d; k++, src += st2)
-#pragma omp simd
-                                for (unsigned int v = 0; v < VB; v++) acc[v] += w[k] * src[v];
-                            for (unsigned int v = 0; v < VB; v++) dst[v] = acc[v];
-                        }
-                    }
-                }
-                for (std::size_t t = 0; t < P.tBox.size(); t++) {
-                    const T* const b = bx + (std::size_t)P.tBox[t] * VB;
-                    for (unsigned int v = 0; v < vb; v++) ov[v][P.tIdx[t]] = b[v];
-                }
+                cf::replayBlock(P, box, iv, ov, vb, W, S0);
             }
         }
     }

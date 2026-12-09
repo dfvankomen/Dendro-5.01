@@ -87,9 +87,24 @@ struct HangWeights {
     std::vector<double> probeVals;
     std::map<unsigned int, std::vector<std::pair<uint32_t, double>>> w;  // node -> terms
 };
+
+// weights of a hanging pattern in local boundary-node terms, shared across
+// elements and remeshes: the interpolation depends only on which faces/edges
+// hang and their child numbers
+struct HangPattern {
+    std::vector<unsigned int> hn;                                          // hanging nodes
+    std::map<unsigned int, std::vector<std::pair<unsigned int, double>>> w;  // node -> (local node, weight)
+};
+typedef std::array<uint8_t, 19> HangKey;  // [0] element order, then 18 faces/edges: hang ? cnum + 1 : 0
+std::map<HangKey, HangPattern>& hangCache() {
+    static std::map<HangKey, HangPattern> c;
+    return c;
+}
 }  // namespace
 
 void Mesh::buildCenteredFillPlan() {
+    const double tBuild0 = MPI_Wtime();
+    for (double& t : m_uiCFBuildT) t = 0.0;
     m_uiCFPlan.clear();
     m_uiCFFallback = 0;
     m_uiCFShifted  = 0;
@@ -130,40 +145,90 @@ void Mesh::buildCenteredFillPlan() {
     auto hangOf = [&](unsigned int ele, const unsigned int* cg_e) -> HangWeights& {
         auto f = hang.find(ele);
         if (f != hang.end()) return f->second;
+        const double tH0 = MPI_Wtime();
         HangWeights& H = hang[ele];
         H.probeVals.resize(m_uiNpE);
         this->getElementNodalValues(probe.data(), H.probeVals.data(), ele);
         std::vector<unsigned int> hn;  // hanging nodes
         for (unsigned int n = 0; n < m_uiNpE; n++)
             if (H.probeVals[n] != probe[cg_e[n]]) hn.push_back(n);
-        if (hn.empty()) return H;
-        std::vector<unsigned int> cand;  // zipped indices of the boundary nodes
-        for (int k = 0; k < eo1; k++)
-            for (int j = 0; j < eo1; j++)
-                for (int i = 0; i < eo1; i++)
-                    if (i == 0 || i == p || j == 0 || j == p || k == 0 || k == p)
-                        cand.push_back(cg_e[i + eo1 * (j + eo1 * k)]);
-        std::sort(cand.begin(), cand.end());
-        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
-        std::vector<double> v(m_uiNpE);
-        for (unsigned int c : cand) {
-            unitv[c] = 1.0;
-            this->getElementNodalValues(unitv.data(), v.data(), ele);
-            unitv[c] = 0.0;
-            for (unsigned int n : hn)
-                if (v[n] != 0.0) H.w[n].push_back({c, v[n]});
+        if (hn.empty()) {
+            m_uiCFBuildT[5] += MPI_Wtime() - tH0;
+            return H;
         }
         // the weights must reproduce the probe; sums of <= (p+1)^2 O(1) terms,
         // so 1e-10 is a loose roundoff bound
-        for (unsigned int n : hn) {
-            double chk = 0.0;
-            for (auto& t : H.w[n]) chk += t.second * probe[t.first];
-            if (std::fabs(chk - H.probeVals[n]) > 1e-10) {
-                dendro::logger::error(dendro::logger::Scope{"MESH"},
-                                      "centered fill: hanging weights incomplete");
-                MPI_Abort(m_uiCommGlobal, 1);
+        auto reproduces = [&]() {
+            for (unsigned int n : hn) {
+                auto it = H.w.find(n);
+                if (it == H.w.end()) return false;
+                double chk = 0.0;
+                for (auto& t : it->second) chk += t.second * probe[t.first];
+                if (std::fabs(chk - H.probeVals[n]) > 1e-10) return false;
             }
+            return true;
+        };
+        HangKey key;
+        key[0] = (uint8_t)p;
+        for (unsigned int i = 0; i < 18; i++) {
+            unsigned int cn = 0;
+            const bool hg = i < 6 ? this->isFaceHanging(ele, i, cn)
+                                  : this->isEdgeHanging(ele, i, cn);
+            key[1 + i] = hg ? (uint8_t)(cn + 1) : 0;
         }
+        auto& cache = hangCache();
+        auto ci     = cache.find(key);
+        if (ci != cache.end() && ci->second.hn == hn) {
+            for (unsigned int n : hn) {
+                auto& tl = H.w[n];
+                for (auto& t : ci->second.w[n]) tl.push_back({cg_e[t.first], t.second});
+                std::sort(tl.begin(), tl.end());  // sample order: ascending zipped index
+                for (size_t k = 1; k < tl.size(); k++)
+                    if (tl[k].first == tl[k - 1].first) tl.clear(), tl.push_back({0, 1e300});
+            }
+            if (reproduces()) {
+                m_uiCFBuildT[5] += MPI_Wtime() - tH0;
+                return H;
+            }
+            H.w.clear();
+        }
+        std::vector<std::pair<unsigned int, unsigned int>> cl;  // (zipped, local) boundary nodes
+        for (int k = 0; k < eo1; k++)
+            for (int j = 0; j < eo1; j++)
+                for (int i = 0; i < eo1; i++)
+                    if (i == 0 || i == p || j == 0 || j == p || k == 0 || k == p) {
+                        const unsigned int m = i + eo1 * (j + eo1 * k);
+                        cl.push_back({cg_e[m], m});
+                    }
+        std::sort(cl.begin(), cl.end());
+        cl.erase(std::unique(cl.begin(), cl.end(),
+                             [](const std::pair<unsigned int, unsigned int>& x,
+                                const std::pair<unsigned int, unsigned int>& y) {
+                                 return x.first == y.first;
+                             }),
+                 cl.end());  // keeps the lowest local node per zipped index
+        std::vector<double> v(m_uiNpE);
+        for (auto& cm : cl) {
+            unitv[cm.first] = 1.0;
+            this->getElementNodalValues(unitv.data(), v.data(), ele);
+            unitv[cm.first] = 0.0;
+            for (unsigned int n : hn)
+                if (v[n] != 0.0) H.w[n].push_back({cm.first, v[n]});
+        }
+        if (!reproduces()) {
+            dendro::logger::error(dendro::logger::Scope{"MESH"},
+                                  "centered fill: hanging weights incomplete");
+            MPI_Abort(m_uiCommGlobal, 1);
+        }
+        HangPattern& hp = cache[key];
+        hp.hn           = hn;
+        hp.w.clear();
+        for (unsigned int n : hn)
+            for (auto& t : H.w[n]) {
+                auto lm = std::lower_bound(cl.begin(), cl.end(), std::make_pair(t.first, 0u));
+                hp.w[n].push_back({lm->second, t.second});
+            }
+        m_uiCFBuildT[5] += MPI_Wtime() - tH0;
         return H;
     };
     std::vector<unsigned int> eid;
@@ -172,6 +237,12 @@ void Mesh::buildCenteredFillPlan() {
     std::vector<uint8_t> emitted;
     std::vector<int32_t> srcEle;   // lattice source: -1 none, -2 unzip buffer, else coarse slot
 
+    double tp = MPI_Wtime();
+    auto lap = [&](int slot) {
+        const double t = MPI_Wtime();
+        m_uiCFBuildT[slot] += t - tp;
+        tp = t;
+    };
     for (unsigned int blk = 0; blk < m_uiLocalBlockList.size(); blk++) {
         const ot::Block& B = m_uiLocalBlockList[blk];
         const unsigned int bLev =
@@ -261,6 +332,7 @@ void Mesh::buildCenteredFillPlan() {
             return -1;
         };
 
+        lap(1);
         // sources for coarse-lattice points (all coordinates even)
         for (int z = blo[2]; z < blo[2] + bdim[2]; z += 2)
             for (int y = blo[1]; y < blo[1] + bdim[1]; y += 2)
@@ -291,6 +363,7 @@ void Mesh::buildCenteredFillPlan() {
                     }
                 }
 
+        lap(2);
         const double ctr[3] = {(L[0] - 1 - 2 * PW) / 2.0,
                                (L[1] - 1 - 2 * PW) / 2.0,
                                (L[2] - 1 - 2 * PW) / 2.0};
@@ -387,6 +460,7 @@ void Mesh::buildCenteredFillPlan() {
                     P.tIdx.push_back((uint32_t)(i + L[0] * (j + L[1] * k)));
                 }
         m_uiCFShifted += shifted;
+        lap(3);
         // direct zipped reads where the probe shows no hanging interpolation, else
         // the element's cached hanging weights
         P.gHOff.push_back(0);
@@ -408,13 +482,17 @@ void Mesh::buildCenteredFillPlan() {
             P.gHBox.push_back(eleBox[g]);
             P.gHOff.push_back((uint32_t)P.gHIdx.size());
         }
+        lap(4);
         shrinkBox(P, sw);
         buildRuns(P, sw);
+        lap(6);
         sortBy(P.gOutBox, P.gOutIdx);
         sortBy(P.gCgBox, P.gCgIdx);
         sortBy(P.tBox, P.tIdx);
+        lap(7);
         if (!P.tBox.empty()) m_uiCFPlan.push_back(std::move(P));
     }
+    m_uiCFBuildT[0] = MPI_Wtime() - tBuild0;
 }
 
 }  // namespace ot

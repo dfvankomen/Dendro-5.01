@@ -252,6 +252,7 @@ class Mesh {
     bool m_uiCFPlanBuilt = false;
     bool m_uiCFEnabled   = true;
     unsigned long m_uiCFFallback = 0;  // targets left with the element value
+    double m_uiCFBuildT[8]       = {};  // plan build seconds per phase (see getCenteredFillBuildTimes)
     unsigned long m_uiCFShifted  = 0;  // windows moved off center (domain edge, missing data)
 #endif
 
@@ -2274,6 +2275,9 @@ class Mesh {
         }
         return t;
     }
+    /**@brief plan build seconds: [0] total [1] setup/assign [2] lattice sources [3] solve+emit
+     * [4] gather conversion [5] of which hanging-weight probing [6] shrink+runs [7] sorts. */
+    const double* getCenteredFillBuildTimes() const { return m_uiCFBuildT; }
     /**@brief number of sweep windows moved off center. */
     unsigned long getCenteredFillShifted() const { return m_uiCFShifted; }
 #endif

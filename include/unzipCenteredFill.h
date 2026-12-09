@@ -7,8 +7,19 @@
 #pragma once
 #ifdef DENDRO_UNZIP_CENTERED_FILL
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
+
+// compile-time SIMD from the target arch; DENDRO_CF_NO_SIMD forces the scalar path
+#if !defined(DENDRO_CF_NO_SIMD) && defined(__AVX512F__)
+#define DENDRO_CF_AVX512 1
+#include <immintrin.h>
+#elif !defined(DENDRO_CF_NO_SIMD) && defined(__AVX2__) && defined(__FMA__)
+#define DENDRO_CF_AVX2 1
+#include <immintrin.h>
+#endif
 
 #ifndef DENDRO_UNZIP_CENTERED_DEGREE
 #error "DENDRO_UNZIP_CENTERED_DEGREE is set by CMake with DENDRO_UNZIP_CENTERED_FILL"
@@ -59,6 +70,171 @@ struct CenteredFillWeights {
     }
     static int id_of(int first, unsigned int d) { return (first + 2 * (int)d + 1) / 2; }
 };
+
+/** Replay kernels: scratch box laid out [position][L], L variables per pass (one SIMD register). */
+namespace cf {
+
+/** Portable lanes; a*b + c in the same order as the explicit paths. */
+template <class T>
+struct Lanes {
+    static constexpr unsigned L = 4;
+    struct V {
+        T x[L];
+    };
+    static V zero() { return V{}; }
+    static V load(const T* p) {
+        V r;
+        for (unsigned i = 0; i < L; i++) r.x[i] = p[i];
+        return r;
+    }
+    static V gather(const T* const* b, std::size_t i) {
+        V r;
+        for (unsigned v = 0; v < L; v++) r.x[v] = b[v][i];
+        return r;
+    }
+    static void store(T* p, const V& a) {
+        for (unsigned i = 0; i < L; i++) p[i] = a.x[i];
+    }
+    static V fma(V a, double w, const V& x) {
+        for (unsigned i = 0; i < L; i++) a.x[i] += w * x.x[i];
+        return a;
+    }
+};
+
+#if defined(DENDRO_CF_AVX512) || defined(DENDRO_CF_AVX2)
+#ifndef DENDRO_CF_NR
+#define DENDRO_CF_NR 1  // registers per position (variables per pass = NR * register width)
+#endif
+#if defined(DENDRO_CF_AVX512)
+typedef __m512d CFReg;
+constexpr unsigned kRegW = 8;
+#define CF_ZERO() _mm512_setzero_pd()
+#define CF_LOAD(p) _mm512_load_pd(p)
+#define CF_STORE(p, a) _mm512_store_pd(p, a)
+#define CF_FMA(a, w, x) _mm512_fmadd_pd(_mm512_set1_pd(w), x, a)
+#define CF_SET(b, i, o) \
+    _mm512_set_pd(b[(o) + 7][i], b[(o) + 6][i], b[(o) + 5][i], b[(o) + 4][i], b[(o) + 3][i], \
+                  b[(o) + 2][i], b[(o) + 1][i], b[(o)][i])
+#else
+typedef __m256d CFReg;
+constexpr unsigned kRegW = 4;
+#define CF_ZERO() _mm256_setzero_pd()
+#define CF_LOAD(p) _mm256_load_pd(p)
+#define CF_STORE(p, a) _mm256_store_pd(p, a)
+#define CF_FMA(a, w, x) _mm256_fmadd_pd(_mm256_set1_pd(w), x, a)
+#define CF_SET(b, i, o) _mm256_set_pd(b[(o) + 3][i], b[(o) + 2][i], b[(o) + 1][i], b[(o)][i])
+#endif
+template <>
+struct Lanes<double> {
+    static constexpr unsigned NR = DENDRO_CF_NR;
+    static constexpr unsigned L  = NR * kRegW;
+    struct V {
+        CFReg r[NR];
+    };
+    static V zero() {
+        V a;
+        for (unsigned j = 0; j < NR; j++) a.r[j] = CF_ZERO();
+        return a;
+    }
+    static V load(const double* p) {
+        V a;
+        for (unsigned j = 0; j < NR; j++) a.r[j] = CF_LOAD(p + j * kRegW);
+        return a;
+    }
+    static V gather(const double* const* b, std::size_t i) {
+        V a;
+        for (unsigned j = 0; j < NR; j++) a.r[j] = CF_SET(b, i, j * kRegW);
+        return a;
+    }
+    static void store(double* p, const V& a) {
+        for (unsigned j = 0; j < NR; j++) CF_STORE(p + j * kRegW, a.r[j]);
+    }
+    static V fma(V a, double w, const V& x) {
+        for (unsigned j = 0; j < NR; j++) a.r[j] = CF_FMA(a.r[j], w, x.r[j]);
+        return a;
+    }
+};
+#endif
+
+constexpr unsigned kU = 4;  // independent sweep outputs in flight (hides the FMA chain latency)
+
+/** One run: dst[e] = sum_k w[k] * dst[e] shifted by s0 + k * st2 (elements), e < len. */
+template <class T>
+inline void sweepRun(T* dst, std::size_t stp, unsigned len, const double* w, std::ptrdiff_t s0,
+                     std::ptrdiff_t st2) {
+    typedef Lanes<T> K;
+    constexpr unsigned L = K::L;
+    constexpr unsigned D = DENDRO_UNZIP_CENTERED_DEGREE;
+    unsigned e = 0;
+    for (; e + kU <= len; e += kU) {
+        typename K::V acc[kU];
+        const T* src[kU];
+        for (unsigned u = 0; u < kU; u++) {
+            acc[u] = K::zero();
+            src[u] = dst + (std::size_t)u * stp + s0;
+        }
+#pragma GCC unroll 16
+        for (unsigned k = 0; k <= D; k++) {
+            for (unsigned u = 0; u < kU; u++) {
+                acc[u] = K::fma(acc[u], w[k], K::load(src[u]));
+                src[u] += st2;
+            }
+        }
+        for (unsigned u = 0; u < kU; u++) K::store(dst + (std::size_t)u * stp, acc[u]);
+        dst += kU * stp;
+    }
+    for (; e < len; e++, dst += stp) {
+        typename K::V acc = K::zero();
+        const T* src = dst + s0;
+#pragma GCC unroll 16
+        for (unsigned k = 0; k <= D; k++, src += st2) acc = K::fma(acc, w[k], K::load(src));
+        K::store(dst, acc);
+    }
+    (void)L;
+}
+
+/** Replay one block plan for variables [v0, v0 + vb) into box (aligned, bx*by*bz*L). */
+template <class T>
+inline void replayBlock(const CenteredFillBlockPlan& P, T* box, const T* const* iv,
+                        T* const* ov, unsigned vb, const double* W,
+                        const int* S0) {
+    typedef Lanes<T> K;
+    constexpr unsigned L = K::L;
+    constexpr unsigned D = DENDRO_UNZIP_CENTERED_DEGREE;
+    const std::ptrdiff_t stride[3] = {1, (std::ptrdiff_t)P.bx, (std::ptrdiff_t)P.bx * P.by};
+    for (std::size_t g = 0; g < P.gOutBox.size(); g++)
+        K::store(box + (std::size_t)P.gOutBox[g] * L, K::gather(ov, P.gOutIdx[g]));
+    for (std::size_t g = 0; g < P.gCgBox.size(); g++)
+        K::store(box + (std::size_t)P.gCgBox[g] * L, K::gather(iv, P.gCgIdx[g]));
+    for (std::size_t g = 0; g < P.gHBox.size(); g++) {
+        typename K::V acc = K::zero();
+        for (uint32_t c = P.gHOff[g]; c < P.gHOff[g + 1]; c++)
+            acc = K::fma(acc, P.gHW[c], K::gather(iv, P.gHIdx[c]));
+        K::store(box + (std::size_t)P.gHBox[g] * L, acc);
+    }
+    for (int h = 0; h < 3; h++) {
+        const std::ptrdiff_t st2 = 2 * stride[h] * (std::ptrdiff_t)L;
+        for (std::size_t r = 0; r < P.runStart[h].size(); r++) {
+            const unsigned int ws = P.runW[h][r];
+            sweepRun(box + (std::size_t)P.runStart[h][r] * L, (std::size_t)P.runStep[h][r] * L,
+                     P.runLen[h][r], W + (std::size_t)ws * (D + 1),
+                     (std::ptrdiff_t)S0[ws] * stride[h] * (std::ptrdiff_t)L, st2);
+        }
+    }
+    alignas(64) T tmp[L];
+    for (std::size_t t = 0; t < P.tBox.size(); t++) {
+        K::store(tmp, K::load(box + (std::size_t)P.tBox[t] * L));
+        for (unsigned v = 0; v < vb; v++) ov[v][P.tIdx[t]] = tmp[v];
+    }
+}
+
+#undef CF_ZERO
+#undef CF_LOAD
+#undef CF_STORE
+#undef CF_FMA
+#undef CF_SET
+
+}  // namespace cf
 
 }  // namespace ot
 

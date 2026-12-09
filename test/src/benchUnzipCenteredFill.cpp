@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "dendro.h"
@@ -55,6 +56,18 @@ int main(int argc, char** argv) {
     double tPlan = MPI_Wtime();
     mesh->unzip(u, uz, dof);  // builds the plan
     tPlan        = MPI_Wtime() - tPlan;
+    auto printBuild = [&](const char* tag) {
+        const double* b = mesh->getCenteredFillBuildTimes();
+        if (!rank)
+            std::printf("plan build %s: total %.4f | setup %.4f sources %.4f solve+emit %.4f "
+                        "gather-conv %.4f (hang probe %.4f) shrink+runs %.4f sorts %.4f\n",
+                        tag, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+    };
+    printBuild("first (cold)");
+    for (int r = 0; r < 3; r++) {
+        mesh->buildCenteredFillPlan();
+        if (r == 2) printBuild("rebuild (warm)");
+    }
     double t[2]  = {0, 0};
     for (int rep = 0; rep < 2; rep++)  // off, on, off, on: warm both
         for (int on = 0; on < 2; on++) {
@@ -76,6 +89,21 @@ int main(int argc, char** argv) {
                     "(+%.1f%%), first unzip incl. plan %.3f s\n",
                     mesh->getLocalBlockList().size(), mesh->getNumLocalMeshElements(), eOrder,
                     dof, t[0], t[1], 100.0 * (t[1] / t[0] - 1.0), tPlan);
+    // BENCH_DUMP=<file>: fill-on unzip output (raw doubles), FNV-1a hash printed
+    if (const char* dump = std::getenv("BENCH_DUMP")) {
+        mesh->setUnzipCenteredFill(1);
+        mesh->unzip(u, uz, dof);
+        const std::size_t n = (std::size_t)mesh->getDegOfFreedomUnZip() * dof;
+        const unsigned char* b = (const unsigned char*)uz;
+        unsigned long long h = 1469598103934665603ull;
+        for (std::size_t i = 0; i < n * sizeof(double); i++) h = (h ^ b[i]) * 1099511628211ull;
+        if (!rank) std::printf("unzip hash %016llx\n", h);
+        std::string fn = std::string(dump) + "." + std::to_string(rank);
+        if (FILE* fp = std::fopen(fn.c_str(), "wb")) {
+            std::fwrite(uz, sizeof(double), n, fp);
+            std::fclose(fp);
+        }
+    }
     delete[] u;
     delete[] uz;
     delete mesh;
