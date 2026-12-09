@@ -96,6 +96,7 @@ struct HangPattern {
     std::map<unsigned int, std::vector<std::pair<unsigned int, double>>> w;  // node -> (local node, weight)
 };
 typedef std::array<uint8_t, 19> HangKey;  // [0] element order, then 18 faces/edges: hang ? cnum + 1 : 0
+// NOTE: unguarded; plan builds run serially, and interpolation depends only on element order
 std::map<HangKey, HangPattern>& hangCache() {
     static std::map<HangKey, HangPattern> c;
     return c;
@@ -142,13 +143,25 @@ void Mesh::buildCenteredFillPlan() {
     std::vector<double> unitv(probe.size(), 0.0);
     std::map<unsigned int, HangWeights> hang;  // per element, shared across blocks
     const int eo1 = p + 1;
+    // interpolated probe per element: cheap test for whether a node hangs
+    std::map<unsigned int, std::vector<double>> probed;
+    auto probeOf = [&](unsigned int ele) -> const std::vector<double>& {
+        auto f = probed.find(ele);
+        if (f != probed.end()) return f->second;
+        const double tP0 = MPI_Wtime();
+        std::vector<double>& v = probed[ele];
+        v.resize(m_uiNpE);
+        this->getElementNodalValues(probe.data(), v.data(), ele);
+        m_uiCFBuildT[5] += MPI_Wtime() - tP0;
+        return v;
+    };
+    // full weights only for elements with a hanging node that is actually read
     auto hangOf = [&](unsigned int ele, const unsigned int* cg_e) -> HangWeights& {
         auto f = hang.find(ele);
         if (f != hang.end()) return f->second;
-        const double tH0 = MPI_Wtime();
         HangWeights& H = hang[ele];
-        H.probeVals.resize(m_uiNpE);
-        this->getElementNodalValues(probe.data(), H.probeVals.data(), ele);
+        H.probeVals = probeOf(ele);
+        const double tH0 = MPI_Wtime();
         std::vector<unsigned int> hn;  // hanging nodes
         for (unsigned int n = 0; n < m_uiNpE; n++)
             if (H.probeVals[n] != probe[cg_e[n]]) hn.push_back(n);
@@ -179,14 +192,14 @@ void Mesh::buildCenteredFillPlan() {
         auto& cache = hangCache();
         auto ci     = cache.find(key);
         if (ci != cache.end() && ci->second.hn == hn) {
+            bool dup = false;  // two local nodes on one zipped index: rebuild
             for (unsigned int n : hn) {
                 auto& tl = H.w[n];
                 for (auto& t : ci->second.w[n]) tl.push_back({cg_e[t.first], t.second});
                 std::sort(tl.begin(), tl.end());  // sample order: ascending zipped index
-                for (size_t k = 1; k < tl.size(); k++)
-                    if (tl[k].first == tl[k - 1].first) tl.clear(), tl.push_back({0, 1e300});
+                for (size_t k = 1; k < tl.size(); k++) dup |= tl[k].first == tl[k - 1].first;
             }
-            if (reproduces()) {
+            if (!dup && reproduces()) {
                 m_uiCFBuildT[5] += MPI_Wtime() - tH0;
                 return H;
             }
@@ -468,6 +481,11 @@ void Mesh::buildCenteredFillPlan() {
             const unsigned int ele  = srcList[eleSlot[g] / m_uiNpE];
             const unsigned int node = eleSlot[g] % m_uiNpE;
             const unsigned int* cg_e = &m_uiE2NMapping_CG[(std::size_t)ele * m_uiNpE];
+            if (probeOf(ele)[node] == probe[cg_e[node]]) {  // not hanging: direct read
+                P.gCgBox.push_back(eleBox[g]);
+                P.gCgIdx.push_back(cg_e[node]);
+                continue;
+            }
             HangWeights& H = hangOf(ele, cg_e);
             auto it = H.w.find(node);
             if (it == H.w.end()) {

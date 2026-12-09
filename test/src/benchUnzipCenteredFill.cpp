@@ -64,9 +64,24 @@ int main(int argc, char** argv) {
                         tag, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
     };
     printBuild("first (cold)");
-    for (int r = 0; r < 3; r++) {
-        mesh->buildCenteredFillPlan();
-        if (r == 2) printBuild("rebuild (warm)");
+    // a warm rebuild reuses cached hanging patterns; its fill must match the cold one bit for bit
+    auto hashOn = [&]() {
+        mesh->setUnzipCenteredFill(1);
+        mesh->unzip(u, uz, dof);
+        const std::size_t n    = (std::size_t)mesh->getDegOfFreedomUnZip() * dof;
+        const unsigned char* b = (const unsigned char*)uz;
+        unsigned long long h   = 1469598103934665603ull;
+        for (std::size_t i = 0; i < n * sizeof(double); i++) h = (h ^ b[i]) * 1099511628211ull;
+        return h;
+    };
+    const unsigned long long hCold = hashOn();
+    for (int r = 0; r < 3; r++) mesh->buildCenteredFillPlan();
+    printBuild("rebuild (warm)");
+    int bad = hashOn() != hCold;
+    MPI_Allreduce(MPI_IN_PLACE, &bad, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+    if (bad) {
+        if (!rank) std::printf("FAIL: warm-cache plan changes the fill\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
     }
     double t[2]  = {0, 0};
     for (int rep = 0; rep < 2; rep++)  // off, on, off, on: warm both
@@ -91,12 +106,8 @@ int main(int argc, char** argv) {
                     dof, t[0], t[1], 100.0 * (t[1] / t[0] - 1.0), tPlan);
     // BENCH_DUMP=<file>: fill-on unzip output (raw doubles), FNV-1a hash printed
     if (const char* dump = std::getenv("BENCH_DUMP")) {
-        mesh->setUnzipCenteredFill(1);
-        mesh->unzip(u, uz, dof);
-        const std::size_t n = (std::size_t)mesh->getDegOfFreedomUnZip() * dof;
-        const unsigned char* b = (const unsigned char*)uz;
-        unsigned long long h = 1469598103934665603ull;
-        for (std::size_t i = 0; i < n * sizeof(double); i++) h = (h ^ b[i]) * 1099511628211ull;
+        const unsigned long long h = hashOn();
+        const std::size_t n        = (std::size_t)mesh->getDegOfFreedomUnZip() * dof;
         if (!rank) std::printf("unzip hash %016llx\n", h);
         std::string fn = std::string(dump) + "." + std::to_string(rank);
         if (FILE* fp = std::fopen(fn.c_str(), "wb")) {

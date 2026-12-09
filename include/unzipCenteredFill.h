@@ -74,7 +74,7 @@ struct CenteredFillWeights {
 /** Replay kernels: scratch box laid out [position][L], L variables per pass (one SIMD register). */
 namespace cf {
 
-/** Portable lanes; a*b + c in the same order as the explicit paths. */
+/** Portable lanes, same sums as the old scalar loop; SIMD lanes fuse the FMA (roundoff-level change). */
 template <class T>
 struct Lanes {
     static constexpr unsigned L = 4;
@@ -103,6 +103,7 @@ struct Lanes {
 
 #if defined(DENDRO_CF_AVX512) || defined(DENDRO_CF_AVX2)
 #ifndef DENDRO_CF_NR
+// TODO(dvk): fix NR once BYU/laptop timings pick one, then drop the switch
 #define DENDRO_CF_NR 1  // registers per position (variables per pass = NR * register width)
 #endif
 #if defined(DENDRO_CF_AVX512)
@@ -163,7 +164,6 @@ template <class T>
 inline void sweepRun(T* dst, std::size_t stp, unsigned len, const double* w, std::ptrdiff_t s0,
                      std::ptrdiff_t st2) {
     typedef Lanes<T> K;
-    constexpr unsigned L = K::L;
     constexpr unsigned D = DENDRO_UNZIP_CENTERED_DEGREE;
     unsigned e = 0;
     for (; e + kU <= len; e += kU) {
@@ -190,7 +190,6 @@ inline void sweepRun(T* dst, std::size_t stp, unsigned len, const double* w, std
         for (unsigned k = 0; k <= D; k++, src += st2) acc = K::fma(acc, w[k], K::load(src));
         K::store(dst, acc);
     }
-    (void)L;
 }
 
 /** Replay one block plan for variables [v0, v0 + vb) into box (aligned, bx*by*bz*L). */
