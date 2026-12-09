@@ -68,9 +68,8 @@ double lw(int s0, int d, int k) {
 
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
-    int rank, npes;
+    int rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-    MPI_Comm_size(MPI_COMM_WORLD, &npes);
     _InitializeHcurve(m_uiDim);
 
     m_uiMaxDepth             = (argc > 1) ? std::atoi(argv[1]) : 6;
@@ -243,8 +242,10 @@ int main(int argc, char** argv) {
             lmax = std::max(lmax, lv);
         }
         unsigned int lg[2] = {lmin, lmax}, lgo[2];
-        MPI_Allreduce(&lg[0], &lgo[0], 1, MPI_UNSIGNED, MPI_MIN, MPI_COMM_WORLD);
-        MPI_Allreduce(&lg[1], &lgo[1], 1, MPI_UNSIGNED, MPI_MAX, MPI_COMM_WORLD);
+        // inactive ranks skipped this order: reduce over the active ranks only
+        const MPI_Comm acomm = mesh->getMPICommunicator();
+        MPI_Allreduce(&lg[0], &lgo[0], 1, MPI_UNSIGNED, MPI_MIN, acomm);
+        MPI_Allreduce(&lg[1], &lgo[1], 1, MPI_UNSIGNED, MPI_MAX, acomm);
         if (lgo[0] == lgo[1]) {
             if (!rank) std::printf("eOrder=%u: ERROR mesh is uniform, no 2:1 jump\n", eOrder);
             bad++;
@@ -326,15 +327,15 @@ int main(int argc, char** argv) {
                                  mesh->getCenteredFillFallbacks(), pathDiff, unknown,
                                  mesh->getCenteredFillShifted(), polyWrongOff};
         unsigned long glo[13];
-        MPI_Allreduce(loc, glo, 13, MPI_UNSIGNED_LONG, MPI_SUM, MPI_COMM_WORLD);
+        MPI_Allreduce(loc, glo, 13, MPI_UNSIGNED_LONG, MPI_SUM, acomm);
         double wl[2] = {polyWorst, valWorst}, wg[2];
-        MPI_Allreduce(wl, wg, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+        MPI_Allreduce(wl, wg, 2, MPI_DOUBLE, MPI_MAX, acomm);
         // polynomial exactness binds always; the centered oracle only when no window
         // was shifted (shifts happen where the ghost layer ends; they stay exact)
         // (one rank sees every element, so it must shift nothing)
         const bool exactOracle = glo[11] == 0;
         const bool ok = glo[1] == 0 && glo[3] > 0 && glo[5] == 0 && glo[6] > 0 &&
-                        glo[9] == 0 && (npes > 1 || exactOracle) &&
+                        glo[9] == 0 && (mesh->getMPICommSize() > 1 || exactOracle) &&
                         (!exactOracle || (glo[7] == 0 && glo[4] <= glo[8]));
         if (!ok) bad++;
         if (!rank)
@@ -350,6 +351,7 @@ int main(int argc, char** argv) {
         delete[] up;
         delete mesh;
     }
+    MPI_Allreduce(MPI_IN_PLACE, &bad, 1, MPI_UNSIGNED_LONG_LONG, MPI_MAX, MPI_COMM_WORLD);
     if (!rank)
         std::printf("\nunzip centered fill: %s\n", bad ? "FAIL" : "PASS");
     MPI_Finalize();
