@@ -157,6 +157,7 @@ struct Lanes<double> {
 };
 #endif
 
+constexpr std::size_t kPF = 32;  // gather prefetch distance (entries)
 constexpr unsigned kU = 4;  // independent sweep outputs in flight (hides the FMA chain latency)
 
 /** One run: dst[e] = sum_k w[k] * dst[e] shifted by s0 + k * st2 (elements), e < len. */
@@ -201,10 +202,17 @@ inline void replayBlock(const CenteredFillBlockPlan& P, T* box, const T* const* 
     constexpr unsigned L = K::L;
     constexpr unsigned D = DENDRO_UNZIP_CENTERED_DEGREE;
     const std::ptrdiff_t stride[3] = {1, (std::ptrdiff_t)P.bx, (std::ptrdiff_t)P.bx * P.by};
-    for (std::size_t g = 0; g < P.gOutBox.size(); g++)
+    const std::size_t nO = P.gOutBox.size(), nC = P.gCgBox.size();
+    for (std::size_t g = 0; g < nO; g++) {
+        if (g + kPF < nO)
+            for (unsigned v = 0; v < L; v++) __builtin_prefetch(ov[v] + P.gOutIdx[g + kPF]);
         K::store(box + (std::size_t)P.gOutBox[g] * L, K::gather(ov, P.gOutIdx[g]));
-    for (std::size_t g = 0; g < P.gCgBox.size(); g++)
+    }
+    for (std::size_t g = 0; g < nC; g++) {
+        if (g + kPF < nC)
+            for (unsigned v = 0; v < L; v++) __builtin_prefetch(iv[v] + P.gCgIdx[g + kPF]);
         K::store(box + (std::size_t)P.gCgBox[g] * L, K::gather(iv, P.gCgIdx[g]));
+    }
     for (std::size_t g = 0; g < P.gHBox.size(); g++) {
         typename K::V acc = K::zero();
         for (uint32_t c = P.gHOff[g]; c < P.gHOff[g + 1]; c++)
