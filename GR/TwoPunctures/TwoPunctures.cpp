@@ -383,6 +383,8 @@ void TwoPunctures(const double xx1, const double yy1, const double zz1,
     }
 }
 
+// A converging bare mass iteration takes about 10 iterations; 100 only
+// trips on a stall.
 static const int TP_ADM_MAX_ITER = 100;
 
 void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
@@ -454,8 +456,9 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                    (double)M_m);
             printf("ADM mass tolerance: %g\n", (double)TPID::adm_tol);
 
-            /* The ADM mass error stalls at roundoff (a few 1e-16 for masses
-               near 0.5), so a tolerance below 1e-14 relative cannot be met. */
+            /* The ADM mass sums O(1) terms, so its roundoff is a few ulp; a
+               tolerance under 1e-14 relative (about 50 ulp) can stall above
+               the error floor. */
             if (TPID::adm_tol < 1e-14 * fmax(M_p, M_m))
                 printf(
                     "WARNING: adm_tol=%g is below double precision for target "
@@ -488,8 +491,8 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                        mp_adm_err, mm_adm_err);
 
                 if (++adm_iter >= TP_ADM_MAX_ITER &&
-                    (mp_adm_err > TPID::adm_tol ||
-                     mm_adm_err > TPID::adm_tol)) {
+                    !(mp_adm_err <= TPID::adm_tol &&
+                      mm_adm_err <= TPID::adm_tol)) {
                     fprintf(stderr,
                             "ERROR: bare mass iteration did not reach "
                             "adm_tol=%g in %d iterations (last errors "
@@ -520,8 +523,8 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                 TPID::par_m_plus = *mp;
                 TPID::par_m_minus = *mm;
 
-            } while ((mp_adm_err > TPID::adm_tol) ||
-                     (mm_adm_err > TPID::adm_tol));
+            } while (!(mp_adm_err <= TPID::adm_tol &&
+                       mm_adm_err <= TPID::adm_tol));
 
             printf("Found bare masses.");
         }

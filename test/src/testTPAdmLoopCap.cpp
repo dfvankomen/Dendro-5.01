@@ -1,8 +1,8 @@
-// Regression test for the bare mass iteration in TPStore: with adm_tol below
-// what double can reach the ADM mass error stalls at roundoff, so the loop
-// must hit its iteration cap and abort instead of running forever.
-// Oracle: expectAbort.sh needs a non-zero exit and the text "did not reach
-// adm_tol" (CMakeLists.txt); exit 0 means TPStore returned.
+// Regression test for the bare mass iteration in TPStore: adm_tol = 1e-17 is
+// below one ulp of the target mass 0.5, so the loop must hit its cap and abort.
+// Oracle: expectAbort.sh needs a non-zero exit and the texts "did not reach
+// adm_tol" and "WARNING: adm_tol" (CMakeLists.txt); exit 0 means TPStore
+// returned.
 #include <cstdio>
 
 #include "TwoPunctures.h"
@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
     TPID::initial_lapse_psi_exponent = -2.0;
     TPID::grid_setup_method = EVALUATION;
     TPID::Newton_tol        = 1e-7;
-    TPID::adm_tol           = 3e-16;
+    TPID::adm_tol           = 1e-17;
     TPID::npoints_A         = 8;
     TPID::npoints_B         = 8;
     TPID::npoints_phi       = 4;

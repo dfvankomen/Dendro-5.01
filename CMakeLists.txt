@@ -874,12 +874,12 @@ if(BUILD_DENDRO_EXAMPLES)
                        ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testTPRestoreAbort>)
     add_test(NAME testTPRestoreAbort_missing
              COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
-                     "${CMAKE_CURRENT_BINARY_DIR}/tp_no_such_dir/x_tpid_sol.bin"
+                     "${CMAKE_CURRENT_BINARY_DIR}/tp_no_such_dir/x_tpid_sol.bin" --
                      ${TP_RESTORE_RUN} missing
                      ${CMAKE_CURRENT_BINARY_DIR}/tp_no_such_dir/x)
     add_test(NAME testTPRestoreAbort_truncated
              COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
-                     "is truncated"
+                     "is truncated" --
                      ${TP_RESTORE_RUN} truncated
                      ${CMAKE_CURRENT_BINARY_DIR}/tp_truncated)
     add_test(NAME testTPRestoreAbort_valid
@@ -892,7 +892,7 @@ if(BUILD_DENDRO_EXAMPLES)
     target_link_libraries(testTPAdmLoopCap PRIVATE dendro_gr quadmath)
     add_test(NAME testTPAdmLoopCap
              COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
-                     "did not reach adm_tol"
+                     "did not reach adm_tol" "WARNING: adm_tol" --
                      ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
                      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testTPAdmLoopCap>
                      ${CMAKE_CURRENT_BINARY_DIR}/tp_adm_loop)
