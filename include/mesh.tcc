@@ -13714,10 +13714,15 @@ void Mesh::applyCenteredFill(const T* const* ins, T* const* outs,
     const double* const W     = m_uiCFWeights.w.data();
     const int* const S0       = m_uiCFWeights.s0.data();
 
+    // threads only in the hybrid build, like the other unzip paths
+#if defined(DENDRO_UNZIP_OMP)
 #pragma omp parallel
+#endif
     {
         std::vector<T> box;
+#if defined(DENDRO_UNZIP_OMP)
 #pragma omp for schedule(dynamic, 1)
+#endif
         for (std::size_t pi = 0; pi < m_uiCFPlan.size(); pi++) {
             const CenteredFillBlockPlan& P = m_uiCFPlan[pi];
             if (blk_filter >= 0 &&
