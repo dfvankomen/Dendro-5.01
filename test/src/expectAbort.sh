@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: expectTPRestoreAbort.sh <expected substring> <command...>
+# Usage: expectAbort.sh <expected substring> <command...>
 # Passes only if the command exits non-zero and prints the substring.
 expected=$1
 shift

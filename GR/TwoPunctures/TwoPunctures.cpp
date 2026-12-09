@@ -383,6 +383,8 @@ void TwoPunctures(const double xx1, const double yy1, const double zz1,
     }
 }
 
+static const int TP_ADM_MAX_ITER = 100;
+
 void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
              double *J1, double *J2, double *J3, const char *fprefix) {
     *mp = TPID::par_m_plus;
@@ -452,7 +454,17 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                    (double)M_m);
             printf("ADM mass tolerance: %g\n", (double)TPID::adm_tol);
 
+            /* The ADM mass error stalls at roundoff (a few 1e-16 for masses
+               near 0.5), so a tolerance below 1e-14 relative cannot be met. */
+            if (TPID::adm_tol < 1e-14 * fmax(M_p, M_m))
+                printf(
+                    "WARNING: adm_tol=%g is below double precision for target "
+                    "ADM masses M_p=%g, M_m=%g; the bare mass iteration may "
+                    "not converge.\n",
+                    (double)TPID::adm_tol, (double)M_p, (double)M_m);
+
             /* Loop until both ADM masses are within adm_tol of their target */
+            int adm_iter = 0;
             do {
                 printf("Bare masses: mp=%.15g, mm=%.15g\n", (double)*mp,
                        (double)*mm);
@@ -474,6 +486,18 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                 mm_adm_err = fabs(M_m - *mm_adm);
                 printf("ADM mass error: M_p_err=%.15g, M_m_err=%.15g\n",
                        mp_adm_err, mm_adm_err);
+
+                if (++adm_iter >= TP_ADM_MAX_ITER &&
+                    (mp_adm_err > TPID::adm_tol ||
+                     mm_adm_err > TPID::adm_tol)) {
+                    fprintf(stderr,
+                            "ERROR: bare mass iteration did not reach "
+                            "adm_tol=%g in %d iterations (last errors "
+                            "M_p_err=%.15g, M_m_err=%.15g). Raise adm_tol.\n",
+                            (double)TPID::adm_tol, TP_ADM_MAX_ITER, mp_adm_err,
+                            mm_adm_err);
+                    MPI_Abort(TP_MPI_COMM, 1);
+                }
 
                 /* Invert the ADM mass equation and update the bare mass guess
                    so that it gives the correct target ADM masses */
@@ -658,7 +682,7 @@ void TPRestore(CCTK_REAL *&F, derivs &u, derivs &v, derivs &cf_v,
     FILE *read_ptr;
     read_ptr = fopen(fName, "rb");  // w for write, b for binary
     if (read_ptr == NULL) {
-        // The caller uses F, u, v and cf_v unconditionally after this returns.
+        // TPRestore never returns without data: callers use F, u, v, cf_v.
         fprintf(stderr,
                 "ERROR: could not open TPID solver data '%s'. Run the tpid "
                 "solve first or check tpid_file_prefix.\n",
