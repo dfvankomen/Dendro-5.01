@@ -4,6 +4,7 @@
 
 #include <assert.h>
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,9 @@
 namespace TPID {
 PunctureVarsWriter g_vars_writer = nullptr;
 void registerPunctureVarsWriter(PunctureVarsWriter w) { g_vars_writer = w; }
+// Refuse a solver data file without the parameter header instead of warning.
+// Owner: David. Remove when refusing such files becomes the default.
+bool require_bin_header = false;
 }  // namespace TPID
 
 static
@@ -387,8 +391,207 @@ void TwoPunctures(const double xx1, const double yy1, const double zz1,
 // trips on a stall.
 static const int TP_ADM_MAX_ITER = 100;
 
+// Parameter header of <prefix>_tpid_sol.bin, version 1, 248 bytes in native
+// byte order before the solution: int32 -1, char[8] "TPIDHDR", int32 version,
+// int32 TPBinInt fields, double TPBinDouble fields. Dendro-GR's BSSN_GR
+// TwoPunctures.cpp writes the same layout. A headerless file starts with
+// ntotal >= 2. Older readers take the -1 as ntotal: one that checks it
+// calls MPI_Abort; one that does not exits through dvector's failed
+// allocation (exit(-1), no MPI_Abort).
+static const int32_t TP_BIN_MARKER = -1;
+static const char TP_BIN_MAGIC[8] = {'T', 'P', 'I', 'D', 'H', 'D', 'R', '\0'};
+static const int32_t TP_BIN_VERSION = 1;
+
+enum TPBinInt {
+    BI_NPOINTS_A,
+    BI_NPOINTS_B,
+    BI_NPOINTS_PHI,
+    BI_GIVE_BARE_MASS,
+    BI_USE_DILATON,
+    BI_USE_INTERPOLATED_SOLUTION,
+    BI_COUNT
+};
+static const char *const TP_BIN_INT_NAMES[BI_COUNT] = {
+    "npoints_A",      "npoints_B",   "npoints_phi",
+    "give_bare_mass", "use_Dilaton", "use_Interpolated_solution"};
+
+// par_m_* are the parameter values (the initial guess when give_bare_mass is
+// 0); solved_m_* are the bare masses the final solve used.
+enum TPBinDouble {
+    BD_PAR_B,
+    BD_PAR_M_PLUS,
+    BD_PAR_M_MINUS,
+    BD_TARGET_M_PLUS,
+    BD_TARGET_M_MINUS,
+    BD_ADM_TOL,
+    BD_NEWTON_TOL,
+    BD_PAR_P_PLUS,
+    BD_PAR_P_MINUS = BD_PAR_P_PLUS + 3,
+    BD_PAR_S_PLUS  = BD_PAR_P_MINUS + 3,
+    BD_PAR_S_MINUS = BD_PAR_S_PLUS + 3,
+    BD_PAR_Q_PLUS  = BD_PAR_S_MINUS + 3,
+    BD_PAR_Q_MINUS,
+    BD_PAR_MAGNETIC_P_PLUS,
+    BD_PAR_MAGNETIC_P_MINUS,
+    BD_PAR_ALPHA0,
+    BD_SOLVED_M_PLUS,
+    BD_SOLVED_M_MINUS,
+    BD_COUNT
+};
+static const char *const TP_BIN_DOUBLE_NAMES[BD_COUNT] = {
+    "par_b",          "par_m_plus",     "par_m_minus",    "target_M_plus",
+    "target_M_minus", "adm_tol",        "Newton_tol",     "par_P_plus[0]",
+    "par_P_plus[1]",  "par_P_plus[2]",  "par_P_minus[0]", "par_P_minus[1]",
+    "par_P_minus[2]", "par_S_plus[0]",  "par_S_plus[1]",  "par_S_plus[2]",
+    "par_S_minus[0]", "par_S_minus[1]", "par_S_minus[2]", "par_q_plus",
+    "par_q_minus",    "par_p_plus",     "par_p_minus",    "par_alpha0",
+    "solved_m_plus",  "solved_m_minus"};
+
+struct TPBinHeader {
+    int32_t ints[BI_COUNT];
+    double dbls[BD_COUNT];
+};
+
+static TPBinHeader TPBinHeaderFromParams(double par_m_plus, double par_m_minus,
+                                         double solved_m_plus,
+                                         double solved_m_minus) {
+    TPBinHeader h;
+    h.ints[BI_NPOINTS_A]                 = TPID::npoints_A;
+    h.ints[BI_NPOINTS_B]                 = TPID::npoints_B;
+    h.ints[BI_NPOINTS_PHI]               = TPID::npoints_phi;
+    h.ints[BI_GIVE_BARE_MASS]            = TPID::give_bare_mass;
+    h.ints[BI_USE_DILATON]               = TPID::use_Dilaton;
+    h.ints[BI_USE_INTERPOLATED_SOLUTION] = TPID::use_Interpolated_solution;
+
+    h.dbls[BD_PAR_B]          = TPID::par_b;
+    h.dbls[BD_PAR_M_PLUS]     = par_m_plus;
+    h.dbls[BD_PAR_M_MINUS]    = par_m_minus;
+    h.dbls[BD_TARGET_M_PLUS]  = TPID::target_M_plus;
+    h.dbls[BD_TARGET_M_MINUS] = TPID::target_M_minus;
+    h.dbls[BD_ADM_TOL]        = TPID::adm_tol;
+    h.dbls[BD_NEWTON_TOL]     = TPID::Newton_tol;
+    for (int i = 0; i < 3; ++i) {
+        h.dbls[BD_PAR_P_PLUS + i]  = TPID::par_P_plus[i];
+        h.dbls[BD_PAR_P_MINUS + i] = TPID::par_P_minus[i];
+        h.dbls[BD_PAR_S_PLUS + i]  = TPID::par_S_plus[i];
+        h.dbls[BD_PAR_S_MINUS + i] = TPID::par_S_minus[i];
+    }
+    h.dbls[BD_PAR_Q_PLUS]           = TPID::par_q_plus;
+    h.dbls[BD_PAR_Q_MINUS]          = TPID::par_q_minus;
+    h.dbls[BD_PAR_MAGNETIC_P_PLUS]  = TPID::par_p_plus;
+    h.dbls[BD_PAR_MAGNETIC_P_MINUS] = TPID::par_p_minus;
+    h.dbls[BD_PAR_ALPHA0]           = TPID::par_alpha0;
+    h.dbls[BD_SOLVED_M_PLUS]        = solved_m_plus;
+    h.dbls[BD_SOLVED_M_MINUS]       = solved_m_minus;
+    return h;
+}
+
+static void TPWriteBinHeader(FILE *fp, const TPBinHeader &h) {
+    fwrite(&TP_BIN_MARKER, sizeof(int32_t), 1, fp);
+    fwrite(TP_BIN_MAGIC, 1, sizeof(TP_BIN_MAGIC), fp);
+    fwrite(&TP_BIN_VERSION, sizeof(int32_t), 1, fp);
+    fwrite(h.ints, sizeof(int32_t), BI_COUNT, fp);
+    fwrite(h.dbls, sizeof(double), BD_COUNT, fp);
+}
+
+// The ADM mass targets and adm_tol enter the solve only when it searches for
+// the bare masses; the solved masses are a result, not a parameter. par_m_*
+// are compared even then: TwoPunctures() evaluates with the run's par_m_*.
+static bool TPBinDoubleCompared(int field, int give_bare_mass) {
+    switch (field) {
+        case BD_TARGET_M_PLUS:
+        case BD_TARGET_M_MINUS:
+        case BD_ADM_TOL:
+            return give_bare_mass == 0;
+        case BD_SOLVED_M_PLUS:
+        case BD_SOLVED_M_MINUS:
+            return false;
+        default:
+            return true;
+    }
+}
+
+// Both sides parse the same decimal text, so equal parameters are bit-equal;
+// 1e-14 relative (about 45 ulp) only absorbs a few roundings on the way.
+static bool TPBinSameDouble(double a, double b) {
+    return fabs(a - b) <= 1e-14 * fmax(fabs(a), fabs(b));
+}
+
+static void TPBinMismatch(const char *fName, const char *name, double in_file,
+                          double in_params) {
+    fprintf(stderr,
+            "ERROR: TPID solver data '%s' does not match the parameters: %s "
+            "is %.16g in the file and %.16g in the parameters. Rerun the "
+            "tpid solve with these parameters.\n",
+            fName, name, in_file, in_params);
+    MPI_Abort(TP_MPI_COMM, 1);
+}
+
+// Reads the header after its marker and aborts on the first field that
+// differs from the current parameters.
+static void TPCheckBinHeader(FILE *fp, const char *fName) {
+    char magic[sizeof(TP_BIN_MAGIC)];
+    int32_t version;
+    if (fread(magic, 1, sizeof(magic), fp) != sizeof(magic) ||
+        memcmp(magic, TP_BIN_MAGIC, sizeof(magic)) != 0 ||
+        fread(&version, sizeof(int32_t), 1, fp) != 1) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has a damaged parameter "
+                "header.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    if (version != TP_BIN_VERSION) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has header version %d; this "
+                "build reads version %d.\n",
+                fName, version, TP_BIN_VERSION);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    TPBinHeader file;
+    if (fread(file.ints, sizeof(int32_t), BI_COUNT, fp) != BI_COUNT ||
+        fread(file.dbls, sizeof(double), BD_COUNT, fp) != BD_COUNT) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' is truncated. Rerun the tpid "
+                "solve.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+
+    const TPBinHeader par =
+        TPBinHeaderFromParams(TPID::par_m_plus, TPID::par_m_minus, 0.0, 0.0);
+    for (int i = 0; i < BI_COUNT; ++i)
+        if (file.ints[i] != par.ints[i])
+            TPBinMismatch(fName, TP_BIN_INT_NAMES[i], file.ints[i],
+                          par.ints[i]);
+    for (int i = 0; i < BD_COUNT; ++i)
+        if (TPBinDoubleCompared(i, par.ints[BI_GIVE_BARE_MASS]) &&
+            !TPBinSameDouble(file.dbls[i], par.dbls[i]))
+            TPBinMismatch(fName, TP_BIN_DOUBLE_NAMES[i], file.dbls[i],
+                          par.dbls[i]);
+}
+
+static void TPHeaderlessFile(const char *fName, bool print) {
+    if (TPID::require_bin_header) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has no parameter header and "
+                "require_bin_header is set. Rerun the tpid solve.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    if (print)
+        fprintf(stderr,
+                "WARNING: TPID solver data '%s' has no parameter header, so "
+                "nothing checks that it was solved for these parameters. "
+                "Rerun the tpid solve, or set require_bin_header to refuse "
+                "such files.\n",
+                fName);
+}
+
 void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
              double *J1, double *J2, double *J3, const char *fprefix) {
+    // the bare mass search overwrites TPID::par_m_*
+    const double par_m_plus = TPID::par_m_plus, par_m_minus = TPID::par_m_minus;
     *mp = TPID::par_m_plus;
     *mm = TPID::par_m_minus;
     enum GRID_SETUP_METHOD { GSM_Taylor_expansion, GSM_evaluation };
@@ -610,6 +813,9 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
         MPI_Abort(TP_MPI_COMM, 1);
     }
 
+    const TPBinHeader header =
+        TPBinHeaderFromParams(par_m_plus, par_m_minus, *mp, *mm);
+    TPWriteBinHeader(write_ptr, header);
     fwrite(&ntotal, sizeof(int), 1, write_ptr);
     fwrite(F, sizeof(double), ntotal - 1, write_ptr);
 
@@ -696,11 +902,19 @@ void TPRestore(CCTK_REAL *&F, derivs &u, derivs &v, derivs &cf_v,
     if (mpi_bcast) MPI_Barrier(TP_MPI_COMM);
     if (!rank && mpi_bcast) std::cout << "TPID data read begin: " << std::endl;
 
-    if (fread(&ntotal, sizeof(int), 1, read_ptr) != 1 || ntotal < 2) {
-        fprintf(stderr, "ERROR: TPID solver data '%s' has no valid header.\n",
+    if (fread(&ntotal, sizeof(int), 1, read_ptr) != 1) ntotal = 0;
+    const bool has_header = (ntotal == TP_BIN_MARKER);
+    if (has_header) {
+        TPCheckBinHeader(read_ptr, fName);
+        if (fread(&ntotal, sizeof(int), 1, read_ptr) != 1) ntotal = 0;
+    }
+    if (ntotal < 2) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has no valid array size.\n",
                 fName);
         MPI_Abort(TP_MPI_COMM, 1);
     }
+    if (!has_header) TPHeaderlessFile(fName, !rank || !mpi_bcast);
 
     F = dvector(0, ntotal - 1);
     TCP_allocate_derivs(&u, ntotal);
