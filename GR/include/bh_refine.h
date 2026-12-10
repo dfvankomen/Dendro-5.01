@@ -132,17 +132,48 @@ inline bool isRemeshBH(ot::Mesh* pMesh, const BHLocCfg& cfg) {
                 }
             };
 
+            // Track the highest target level demanded by any onion that
+            // actually covers this cell (onion_level > 0), so bh_max_levels
+            // can also act as a ceiling below -- see note after this loop.
+            int covering_ceiling = -1;
+
             for (unsigned int b = 0; b < n_bh; b++) {
                 const int max_target =
                     static_cast<int>(cfg.bh_max_levels[b]) -
                     static_cast<int>(cfg.level_offset);
                 if (max_target <= 0) continue;
-                set_level_floor(onion_level(r_min[b], cfg.bh_amr_radii[b],
-                                            max_target, cfg.ratio));
+                const int onion_lvl = onion_level(
+                    r_min[b], cfg.bh_amr_radii[b], max_target, cfg.ratio);
+                if (onion_lvl > 0) {
+                    covering_ceiling = std::max(covering_ceiling, max_target);
+                    set_level_floor(onion_lvl);
+                }
             }
 
             // never coarsen below min_level
             set_level_floor(static_cast<int>(cfg.min_level));
+
+            // bh_max_levels is documented as a "max target level" but was
+            // only ever used above as a FLOOR (promoting a cell up to the
+            // level its onion shell demands). Nothing capped a cell at more
+            // than that once something else -- concretely, a promote-only
+            // WAMR pass under BH_WAMR (overwrite=false) -- asked to split it
+            // further. Combined with an un-excised puncture (a genuine
+            // coordinate singularity, where wavelet content never flattens
+            // out no matter how fine you sample), this let BH_LOC's own
+            // onion seeding feed a runaway loop: seed fine cells near the
+            // puncture -> WAMR sees more high-frequency content there than
+            // ever -> WAMR splits further -> repeat, uncapped except by the
+            // (much higher, effectively unreachable-before-OOM) global
+            // maxdepth. Enforce the ceiling this field name always implied:
+            // within a covering onion, never leave a cell flagged past the
+            // highest max_target any covering BH actually asked for. Cells
+            // outside every onion (covering_ceiling == -1) are untouched --
+            // WAMR keeps its normal, uncapped far-field behavior there.
+            if (covering_ceiling >= 0 && flag == OCT_SPLIT &&
+                current_level >= covering_ceiling) {
+                flag = OCT_NO_CHANGE;
+            }
 
             refine_flags[ele - ele_begin] = flag;
         }

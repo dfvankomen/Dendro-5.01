@@ -343,7 +343,7 @@ void AEH_BHaHAHA::find_horizons(
                     std::cout << GRN << "BBH BHBH_MIN_SEPARATION reached (sep="
                               << std::fixed << std::setprecision(6) << sep_bhbh
                               << " < " << bah_bhbh_min_separation_
-                              << "): disabling AH1/AH2." << NRM << std::endl;
+                              << "): disabling AH1/AH2." << NRM << std::defaultfloat << std::endl;  // WQM(2026-11-16): undo sticky std::fixed
                 }
             }
         }
@@ -405,7 +405,7 @@ void AEH_BHaHAHA::find_horizons(
                                 rmax_bh2_last)
                             << " <= "
                             << "thresh=" << threshold_diameter << "?" << NRM
-                            << std::endl;
+                            << std::defaultfloat << std::endl;  // WQM(2026-11-16): undo sticky std::fixed (rounded later [con] logs)
                     }
                 }
 
@@ -462,7 +462,7 @@ void AEH_BHaHAHA::find_horizons(
                         << std::setprecision(6) << r3 << ", d(c3,c1)=" << d31
                         << ", d(c3,c2)=" << d32 << ", k*r3=" << k_r3
                         << " -> wiping AH3 history, geometric reseed." << NRM
-                        << std::endl;
+                        << std::defaultfloat << std::endl;  // WQM(2026-11-16): undo sticky std::fixed
                 }
                 bah_use_fixed_radius_guess_on_full_sphere_[common_horizon] = 1;
                 failed_last_find_[common_horizon]     = true;
