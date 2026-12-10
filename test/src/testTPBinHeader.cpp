@@ -93,6 +93,13 @@ static void strip_header(const std::string &from, const std::string &to) {
     write_file(to, bytes.data() + HEADER_BYTES, bytes.size() - HEADER_BYTES);
 }
 
+// Overwrites par_b (offset 40) in the header of <prefix>_tpid_sol.bin.
+static void set_file_par_b(const std::string &prefix, double par_b) {
+    std::vector<char> b = read_file(bin_name(prefix));
+    memcpy(b.data() + 40, &par_b, sizeof(par_b));
+    write_file(bin_name(prefix), b.data(), b.size());
+}
+
 template <typename T>
 static T at(const std::vector<char> &bytes, long offset) {
     T x;
@@ -223,6 +230,14 @@ int main(int argc, char **argv) {
         if (mode == "bare_mass_unsolved_minus") TPID::par_m_plus = solved.plus;
         restore(prefix);
         printf("RETURNED_WITHOUT_ABORT\n");
+    } else if (mode == "bare_mass_targets") {
+        // BSSN's par reader sets par_m to the ADM targets, so a give_bare_mass
+        // 0 file never restores there
+        solve(prefix, 0);
+        TPID::par_m_plus  = TPID::target_M_plus;
+        TPID::par_m_minus = TPID::target_M_minus;
+        restore(prefix);
+        printf("RETURNED_WITHOUT_ABORT\n");
     } else if (mode == "target_ignored") {
         // with give_bare_mass 1 the ADM targets and adm_tol are not compared
         solve(prefix);
@@ -255,6 +270,18 @@ int main(int argc, char **argv) {
         write_file(bin_name(prefix), b.data(), b.size());
         restore(prefix);
         printf("RETURNED_WITHOUT_ABORT\n");
+    } else if (mode == "nan_in_file") {
+        solve(prefix);
+        set_file_par_b(prefix, NAN);
+        restore(prefix);
+        printf("RETURNED_WITHOUT_ABORT\n");
+    } else if (mode == "tolerance_larger") {
+        // 68 ulp apart: within 1e-14 of the file's par_b, not of the run's
+        solve(prefix);
+        set_file_par_b(prefix, 3.0198066269804409);
+        TPID::par_b = 3.0198066269804107;
+        restore(prefix);
+        printf("RESTORED\n");
     } else {
         // One parameter differs between the solve and the restore.
         solve(prefix, mode == "target_mass" ? 0 : 1);
@@ -264,6 +291,10 @@ int main(int argc, char **argv) {
             TPID::target_M_plus = 0.55;
         } else if (mode == "momentum") {
             TPID::par_P_plus[1] = 0.2;
+        } else if (mode == "tolerance_edge") {
+            TPID::par_P_plus[1] *= 1.0 + 2e-14;  // twice the tolerance
+        } else if (mode == "nan_in_parameters") {
+            TPID::par_b = NAN;
         } else if (mode == "separation") {
             TPID::par_b = 4.0;
         } else if (mode == "resolution") {

@@ -929,6 +929,12 @@ if(BUILD_DENDRO_EXAMPLES)
         "npoints_A is 8 in the file and 10 in the parameters")
     tp_header_abort_test(version "has header version 2")
     tp_header_abort_test(tolerance "par_b is 3 in the file and 3.00000000000")
+    tp_header_abort_test(tolerance_edge
+        "par_P_plus[1] is 0.11 in the file and 0.1100000000000022 in the parameters")
+    tp_header_abort_test(nan_in_file
+        "par_b is nan in the file and 3 in the parameters")
+    tp_header_abort_test(nan_in_parameters
+        "par_b is 3 in the file and nan in the parameters")
     tp_header_abort_test(truncated_header "is truncated")
     tp_header_abort_test(truncated_body "is truncated")
     tp_header_abort_test(bad_magic "has a damaged parameter header")
@@ -957,6 +963,15 @@ if(BUILD_DENDRO_EXAMPLES)
                      "solved_m_minus is" "set them to the solved masses"
                      -- ${TP_HEADER_RUN} bare_mass_unsolved_minus
                      ${TP_HEADER_DIR}/bare_mass_unsolved_minus)
+    add_test(NAME testTPBinHeader_bare_mass_targets
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "solved_m_plus is" "in the file and 0.5 in the parameters"
+                     "set them to the solved masses"
+                     -- ${TP_HEADER_RUN} bare_mass_targets
+                     ${TP_HEADER_DIR}/bare_mass_targets)
+    add_test(NAME testTPBinHeader_tolerance_larger
+             COMMAND ${TP_HEADER_RUN} tolerance_larger
+                     ${TP_HEADER_DIR}/tolerance_larger)
     add_test(NAME testTPBinHeader_target_ignored
              COMMAND ${TP_HEADER_RUN} target_ignored
                      ${TP_HEADER_DIR}/target_ignored)
@@ -971,12 +986,17 @@ if(BUILD_DENDRO_EXAMPLES)
                          testTPBinHeader_momentum testTPBinHeader_separation
                          testTPBinHeader_resolution testTPBinHeader_version
                          testTPBinHeader_tolerance
+                         testTPBinHeader_tolerance_edge
+                         testTPBinHeader_tolerance_larger
+                         testTPBinHeader_nan_in_file
+                         testTPBinHeader_nan_in_parameters
                          testTPBinHeader_truncated_header
                          testTPBinHeader_truncated_body
                          testTPBinHeader_bad_magic
                          testTPBinHeader_bare_mass_search
                          testTPBinHeader_bare_mass_unsolved
                          testTPBinHeader_bare_mass_unsolved_minus
+                         testTPBinHeader_bare_mass_targets
                          testTPBinHeader_target_ignored
                          testTPBinHeader_headerless_refused
                          testTPBinHeader_match testTPBinHeader_roundoff
