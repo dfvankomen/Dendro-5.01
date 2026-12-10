@@ -1,7 +1,7 @@
 /**
  * @file benchUnzipCenteredFill.cpp
  * @brief Unzip time with the centered fill off and on, one binary, same mesh.
- * Usage: benchUnzipCenteredFill [maxDepth] [waveletTol] [eOrder] [dof] [iters]
+ * Usage: benchUnzipCenteredFill [maxDepth] [waveletTol] [eOrder] [dof] [iters]; DENDRO_CF_BENCH_DUMP=<file> dumps the fill
  */
 #include <mpi.h>
 
@@ -104,8 +104,8 @@ int main(int argc, char** argv) {
                     "(+%.1f%%), first unzip incl. plan %.3f s\n",
                     mesh->getLocalBlockList().size(), mesh->getNumLocalMeshElements(), eOrder,
                     dof, t[0], t[1], 100.0 * (t[1] / t[0] - 1.0), tPlan);
-    // BENCH_DUMP=<file>: fill-on unzip output (raw doubles), FNV-1a hash printed
-    if (const char* dump = std::getenv("BENCH_DUMP")) {
+    // DENDRO_CF_BENCH_DUMP=<file>: fill-on unzip output (raw doubles), FNV-1a hash printed
+    if (const char* dump = std::getenv("DENDRO_CF_BENCH_DUMP")) {
         const unsigned long long h = hashOn();
         const std::size_t n        = (std::size_t)mesh->getDegOfFreedomUnZip() * dof;
         if (!rank) std::printf("unzip hash %016llx\n", h);

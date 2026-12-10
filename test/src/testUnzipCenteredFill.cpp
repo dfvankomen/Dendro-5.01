@@ -2,7 +2,7 @@
  * @file testUnzipCenteredFill.cpp
  * @brief DENDRO_UNZIP_CENTERED_FILL on a 2:1 mesh: replaced slots must be exactly the element-interpolated
  * ones (hashed data makes those visible) and equal a tensor Lagrange oracle; dof=2 and batch unzips must match.
- * Usage: testUnzipCenteredFill [maxDepth] [waveletTol] [grain]
+ * Usage: testUnzipCenteredFill [maxDepth] [waveletTol] [grain]; DENDRO_CF_TEST_VERBOSE=1 prints per-check detail
  */
 
 #include <mpi.h>
@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
 
         const std::vector<ot::Block>& blks = mesh->getLocalBlockList();
         const ot::TreeNode* pNodes         = mesh->getAllElements().data();
-        const bool verbose = std::getenv("CF_TEST_VERBOSE") != nullptr;
+        const bool verbose = std::getenv("DENDRO_CF_TEST_VERBOSE") != nullptr;
         int shown[4] = {0, 0, 0, 0};
         auto show = [&](int cat, const char* what, size_t b, unsigned lev, int i, int j, int k,
                         int pa, double off_, double on_, double g_, double want_) {

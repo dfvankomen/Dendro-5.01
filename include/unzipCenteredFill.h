@@ -12,11 +12,11 @@
 #include <cstdint>
 #include <vector>
 
-// compile-time SIMD from the target arch; DENDRO_CF_NO_SIMD forces the scalar path
-#if !defined(DENDRO_CF_NO_SIMD) && defined(__AVX512F__)
+// SIMD lanes from the target arch (DENDRO_CPU_ARCH); nosimd gives the scalar path
+#if defined(__AVX512F__)
 #define DENDRO_CF_AVX512 1
 #include <immintrin.h>
-#elif !defined(DENDRO_CF_NO_SIMD) && defined(__AVX2__) && defined(__FMA__)
+#elif defined(__AVX2__) && defined(__FMA__)
 #define DENDRO_CF_AVX2 1
 #include <immintrin.h>
 #endif
@@ -102,10 +102,6 @@ struct Lanes {
 };
 
 #if defined(DENDRO_CF_AVX512) || defined(DENDRO_CF_AVX2)
-#ifndef DENDRO_CF_NR
-// TODO: fix NR once BYU/laptop timings pick one, then drop the switch
-#define DENDRO_CF_NR 1  // registers per position (variables per pass = NR * register width)
-#endif
 #if defined(DENDRO_CF_AVX512)
 typedef __m512d CFReg;
 constexpr unsigned kRegW = 8;
@@ -127,7 +123,7 @@ constexpr unsigned kRegW = 4;
 #endif
 template <>
 struct Lanes<double> {
-    static constexpr unsigned NR = DENDRO_CF_NR;
+    static constexpr unsigned NR = 1;  // registers per position; 2 measured no faster
     static constexpr unsigned L  = NR * kRegW;
     struct V {
         CFReg r[NR];

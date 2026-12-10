@@ -155,6 +155,7 @@ option(DENDRO_HYBRID_OMP
        OFF)
 # Centered 2:1 ghost fill in unzip (include/unzipCenteredFill.h). Owner: D. Van Komen;
 # becomes default or is removed once BSSN/EM4 runs on it are in (DG unzip not covered).
+# Applies to all three DENDRO_UNZIP_CENTERED_* options.
 option(DENDRO_UNZIP_CENTERED_FILL
        "Centered stencils for off-lattice ghosts at 2:1 faces in unzip (default OFF = unchanged)"
        OFF)

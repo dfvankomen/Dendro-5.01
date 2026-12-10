@@ -2255,7 +2255,7 @@ class Mesh {
     template <typename T>
     void applyCenteredFill(const T *const *ins, T *const *outs, unsigned int nv,
                            int blk_filter = -1);
-    /**@brief runtime switch for A/B tests in one build (default on); goes with the flag. */
+    /**@brief runtime on/off for test and bench A/B in one build (default on); removed with the CMake option. */
     void setUnzipCenteredFill(bool on) { m_uiCFEnabled = on; }
     /**@brief number of targets with no available window (kept the element value). */
     unsigned long getCenteredFillFallbacks() const { return m_uiCFFallback; }
