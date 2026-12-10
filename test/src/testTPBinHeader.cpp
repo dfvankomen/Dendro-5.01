@@ -68,15 +68,18 @@ static void write_file(const std::string &name, const char *data, size_t n) {
 }
 
 // Solves with set_params() and writes <prefix>_tpid_sol.bin, then resets the
-// parameters as a fresh evolution run would read them. Returns the bare mass
-// m_plus the solve used.
-static double solve(const std::string &prefix,
+// parameters as a fresh evolution run would read them. Returns the bare
+// masses the solve used.
+struct Masses {
+    double plus, minus;
+};
+static Masses solve(const std::string &prefix,
                     unsigned int give_bare_mass = 1) {
     set_params(give_bare_mass);
     double mp, mm, mp_adm, mm_adm, E, J1, J2, J3;
     TPStore(&mp, &mm, &mp_adm, &mm_adm, &E, &J1, &J2, &J3, prefix.c_str());
     set_params(give_bare_mass);
-    return mp;
+    return {mp, mm};
 }
 
 // Rewrites the file as a headerless one: the layout before the header existed.
@@ -198,15 +201,28 @@ int main(int argc, char **argv) {
         restore(prefix);
         printf("HEADERLESS_RESTORED\n");
     } else if (mode == "bare_mass_search") {
-        // the solved masses differ from par_m_* and are not compared
-        const double solved_m_plus = solve(prefix, 0);
+        // a run that evaluates with the solved masses restores
+        const Masses solved = solve(prefix, 0);
         const std::vector<char> b = read_file(bin_name(prefix));
-        rc = (long)b.size() < HEADER_BYTES || solved_m_plus == 0.48 ||
-             at<double>(b, 48) != 0.48 ||           // par_m_plus
-             at<double>(b, 232) != solved_m_plus;   // solved_m_plus
+        rc = (long)b.size() < HEADER_BYTES || solved.plus == 0.48 ||
+             solved.minus == 0.48 ||
+             at<double>(b, 48) != 0.48 ||          // par_m_plus
+             at<double>(b, 232) != solved.plus ||  // solved_m_plus
+             at<double>(b, 240) != solved.minus;   // solved_m_minus
         printf("bare mass search: %d mismatches\n", rc);
+        TPID::par_m_plus  = solved.plus;
+        TPID::par_m_minus = solved.minus;
         restore(prefix);
         printf("RESTORED\n");
+    } else if (mode == "bare_mass_unsolved" ||
+               mode == "bare_mass_unsolved_minus") {
+        // the run would evaluate with the first guess 0.48 for m_plus (or only
+        // for m_minus), not with the solved masses; bare_mass_search shows the
+        // solve moves them off 0.48
+        const Masses solved = solve(prefix, 0);
+        if (mode == "bare_mass_unsolved_minus") TPID::par_m_plus = solved.plus;
+        restore(prefix);
+        printf("RETURNED_WITHOUT_ABORT\n");
     } else if (mode == "target_ignored") {
         // with give_bare_mass 1 the ADM targets and adm_tol are not compared
         solve(prefix);

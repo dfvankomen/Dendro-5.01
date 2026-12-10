@@ -495,17 +495,19 @@ static void TPWriteBinHeader(FILE *fp, const TPBinHeader &h) {
 }
 
 // The ADM mass targets and adm_tol enter the solve only when it searches for
-// the bare masses; the solved masses are a result, not a parameter. par_m_*
-// are compared even then: TwoPunctures() evaluates with the run's par_m_*.
+// the bare masses; par_m_* then is only the first guess. The solved masses
+// are compared with the run's par_m_*, the masses TwoPunctures() evaluates
+// with, so a give_bare_mass 0 file restores only into a run whose par_m_* are
+// the solved masses.
 static bool TPBinDoubleCompared(int field, int give_bare_mass) {
     switch (field) {
         case BD_TARGET_M_PLUS:
         case BD_TARGET_M_MINUS:
         case BD_ADM_TOL:
             return give_bare_mass == 0;
-        case BD_SOLVED_M_PLUS:
-        case BD_SOLVED_M_MINUS:
-            return false;
+        case BD_PAR_M_PLUS:
+        case BD_PAR_M_MINUS:
+            return give_bare_mass != 0;
         default:
             return true;
     }
@@ -517,13 +519,15 @@ static bool TPBinSameDouble(double a, double b) {
     return fabs(a - b) <= 1e-14 * fmax(fabs(a), fabs(b));
 }
 
+static const char TP_BIN_RERUN[] =
+    "Rerun the tpid solve with these parameters.";
+
 static void TPBinMismatch(const char *fName, const char *name, double in_file,
-                          double in_params) {
+                          double in_params, const char *advice) {
     fprintf(stderr,
             "ERROR: TPID solver data '%s' does not match the parameters: %s "
-            "is %.16g in the file and %.16g in the parameters. Rerun the "
-            "tpid solve with these parameters.\n",
-            fName, name, in_file, in_params);
+            "is %.16g in the file and %.16g in the parameters. %s\n",
+            fName, name, in_file, in_params, advice);
     MPI_Abort(TP_MPI_COMM, 1);
 }
 
@@ -559,16 +563,25 @@ static void TPCheckBinHeader(FILE *fp, const char *fName) {
     }
 
     const TPBinHeader par =
-        TPBinHeaderFromParams(TPID::par_m_plus, TPID::par_m_minus, 0.0, 0.0);
+        TPBinHeaderFromParams(TPID::par_m_plus, TPID::par_m_minus,
+                              TPID::par_m_plus, TPID::par_m_minus);
+    char solved_advice[300];
+    snprintf(solved_advice, sizeof(solved_advice),
+             "TwoPunctures() evaluates with par_m_plus and par_m_minus: set "
+             "them to the solved masses, %.17g and %.17g.",
+             file.dbls[BD_SOLVED_M_PLUS], file.dbls[BD_SOLVED_M_MINUS]);
     for (int i = 0; i < BI_COUNT; ++i)
         if (file.ints[i] != par.ints[i])
             TPBinMismatch(fName, TP_BIN_INT_NAMES[i], file.ints[i],
-                          par.ints[i]);
+                          par.ints[i], TP_BIN_RERUN);
     for (int i = 0; i < BD_COUNT; ++i)
         if (TPBinDoubleCompared(i, par.ints[BI_GIVE_BARE_MASS]) &&
-            !TPBinSameDouble(file.dbls[i], par.dbls[i]))
+            !TPBinSameDouble(file.dbls[i], par.dbls[i])) {
+            const bool solved =
+                (i == BD_SOLVED_M_PLUS || i == BD_SOLVED_M_MINUS);
             TPBinMismatch(fName, TP_BIN_DOUBLE_NAMES[i], file.dbls[i],
-                          par.dbls[i]);
+                          par.dbls[i], solved ? solved_advice : TP_BIN_RERUN);
+        }
 }
 
 static void TPHeaderlessFile(const char *fName, bool print) {

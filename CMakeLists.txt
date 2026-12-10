@@ -946,6 +946,17 @@ if(BUILD_DENDRO_EXAMPLES)
     add_test(NAME testTPBinHeader_bare_mass_search
              COMMAND ${TP_HEADER_RUN} bare_mass_search
                      ${TP_HEADER_DIR}/bare_mass_search)
+    add_test(NAME testTPBinHeader_bare_mass_unsolved
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "solved_m_plus is" "in the file and 0.48 in the parameters"
+                     "set them to the solved masses"
+                     -- ${TP_HEADER_RUN} bare_mass_unsolved
+                     ${TP_HEADER_DIR}/bare_mass_unsolved)
+    add_test(NAME testTPBinHeader_bare_mass_unsolved_minus
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "solved_m_minus is" "set them to the solved masses"
+                     -- ${TP_HEADER_RUN} bare_mass_unsolved_minus
+                     ${TP_HEADER_DIR}/bare_mass_unsolved_minus)
     add_test(NAME testTPBinHeader_target_ignored
              COMMAND ${TP_HEADER_RUN} target_ignored
                      ${TP_HEADER_DIR}/target_ignored)
@@ -964,6 +975,8 @@ if(BUILD_DENDRO_EXAMPLES)
                          testTPBinHeader_truncated_body
                          testTPBinHeader_bad_magic
                          testTPBinHeader_bare_mass_search
+                         testTPBinHeader_bare_mass_unsolved
+                         testTPBinHeader_bare_mass_unsolved_minus
                          testTPBinHeader_target_ignored
                          testTPBinHeader_headerless_refused
                          testTPBinHeader_match testTPBinHeader_roundoff
