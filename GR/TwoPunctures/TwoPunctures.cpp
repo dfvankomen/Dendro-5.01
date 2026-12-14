@@ -4,11 +4,13 @@
 
 #include <assert.h>
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <cmath>
+#include <iostream>
 
 #include "grUtils.h"
 #include "parameters.h"
@@ -16,6 +18,9 @@
 namespace TPID {
 PunctureVarsWriter g_vars_writer = nullptr;
 void registerPunctureVarsWriter(PunctureVarsWriter w) { g_vars_writer = w; }
+// Refuse a solver data file without the parameter header instead of warning.
+// Owner: David. Remove when refusing such files becomes the default.
+bool require_bin_header = false;
 }  // namespace TPID
 
 static
@@ -382,8 +387,224 @@ void TwoPunctures(const double xx1, const double yy1, const double zz1,
     }
 }
 
+// A converging bare mass iteration takes about 10 iterations; 100 only
+// trips on a stall.
+static const int TP_ADM_MAX_ITER = 100;
+
+// Parameter header of <prefix>_tpid_sol.bin, version 1, 248 bytes in native
+// byte order before the solution: int32 -1, char[8] "TPIDHDR", int32 version,
+// int32 TPBinInt fields, double TPBinDouble fields. Dendro-GR's BSSN_GR
+// TwoPunctures.cpp writes the same layout. A headerless file starts with
+// ntotal >= 2. Older readers take the -1 as ntotal: one that checks it
+// calls MPI_Abort; one that does not exits through dvector's failed
+// allocation (exit(-1), no MPI_Abort).
+static const int32_t TP_BIN_MARKER = -1;
+static const char TP_BIN_MAGIC[8] = {'T', 'P', 'I', 'D', 'H', 'D', 'R', '\0'};
+static const int32_t TP_BIN_VERSION = 1;
+
+enum TPBinInt {
+    BI_NPOINTS_A,
+    BI_NPOINTS_B,
+    BI_NPOINTS_PHI,
+    BI_GIVE_BARE_MASS,
+    BI_USE_DILATON,
+    BI_USE_INTERPOLATED_SOLUTION,
+    BI_COUNT
+};
+static const char *const TP_BIN_INT_NAMES[BI_COUNT] = {
+    "npoints_A",      "npoints_B",   "npoints_phi",
+    "give_bare_mass", "use_Dilaton", "use_Interpolated_solution"};
+
+// par_m_* are the parameter values (the initial guess when give_bare_mass is
+// 0); solved_m_* are the bare masses the final solve used.
+enum TPBinDouble {
+    BD_PAR_B,
+    BD_PAR_M_PLUS,
+    BD_PAR_M_MINUS,
+    BD_TARGET_M_PLUS,
+    BD_TARGET_M_MINUS,
+    BD_ADM_TOL,
+    BD_NEWTON_TOL,
+    BD_PAR_P_PLUS,
+    BD_PAR_P_MINUS = BD_PAR_P_PLUS + 3,
+    BD_PAR_S_PLUS  = BD_PAR_P_MINUS + 3,
+    BD_PAR_S_MINUS = BD_PAR_S_PLUS + 3,
+    BD_PAR_Q_PLUS  = BD_PAR_S_MINUS + 3,
+    BD_PAR_Q_MINUS,
+    BD_PAR_MAGNETIC_P_PLUS,
+    BD_PAR_MAGNETIC_P_MINUS,
+    BD_PAR_ALPHA0,
+    BD_SOLVED_M_PLUS,
+    BD_SOLVED_M_MINUS,
+    BD_COUNT
+};
+static const char *const TP_BIN_DOUBLE_NAMES[BD_COUNT] = {
+    "par_b",          "par_m_plus",     "par_m_minus",    "target_M_plus",
+    "target_M_minus", "adm_tol",        "Newton_tol",     "par_P_plus[0]",
+    "par_P_plus[1]",  "par_P_plus[2]",  "par_P_minus[0]", "par_P_minus[1]",
+    "par_P_minus[2]", "par_S_plus[0]",  "par_S_plus[1]",  "par_S_plus[2]",
+    "par_S_minus[0]", "par_S_minus[1]", "par_S_minus[2]", "par_q_plus",
+    "par_q_minus",    "par_p_plus",     "par_p_minus",    "par_alpha0",
+    "solved_m_plus",  "solved_m_minus"};
+
+struct TPBinHeader {
+    int32_t ints[BI_COUNT];
+    double dbls[BD_COUNT];
+};
+
+static TPBinHeader TPBinHeaderFromParams(double par_m_plus, double par_m_minus,
+                                         double solved_m_plus,
+                                         double solved_m_minus) {
+    TPBinHeader h;
+    h.ints[BI_NPOINTS_A]                 = TPID::npoints_A;
+    h.ints[BI_NPOINTS_B]                 = TPID::npoints_B;
+    h.ints[BI_NPOINTS_PHI]               = TPID::npoints_phi;
+    h.ints[BI_GIVE_BARE_MASS]            = TPID::give_bare_mass;
+    h.ints[BI_USE_DILATON]               = TPID::use_Dilaton;
+    h.ints[BI_USE_INTERPOLATED_SOLUTION] = TPID::use_Interpolated_solution;
+
+    h.dbls[BD_PAR_B]          = TPID::par_b;
+    h.dbls[BD_PAR_M_PLUS]     = par_m_plus;
+    h.dbls[BD_PAR_M_MINUS]    = par_m_minus;
+    h.dbls[BD_TARGET_M_PLUS]  = TPID::target_M_plus;
+    h.dbls[BD_TARGET_M_MINUS] = TPID::target_M_minus;
+    h.dbls[BD_ADM_TOL]        = TPID::adm_tol;
+    h.dbls[BD_NEWTON_TOL]     = TPID::Newton_tol;
+    for (int i = 0; i < 3; ++i) {
+        h.dbls[BD_PAR_P_PLUS + i]  = TPID::par_P_plus[i];
+        h.dbls[BD_PAR_P_MINUS + i] = TPID::par_P_minus[i];
+        h.dbls[BD_PAR_S_PLUS + i]  = TPID::par_S_plus[i];
+        h.dbls[BD_PAR_S_MINUS + i] = TPID::par_S_minus[i];
+    }
+    h.dbls[BD_PAR_Q_PLUS]           = TPID::par_q_plus;
+    h.dbls[BD_PAR_Q_MINUS]          = TPID::par_q_minus;
+    h.dbls[BD_PAR_MAGNETIC_P_PLUS]  = TPID::par_p_plus;
+    h.dbls[BD_PAR_MAGNETIC_P_MINUS] = TPID::par_p_minus;
+    h.dbls[BD_PAR_ALPHA0]           = TPID::par_alpha0;
+    h.dbls[BD_SOLVED_M_PLUS]        = solved_m_plus;
+    h.dbls[BD_SOLVED_M_MINUS]       = solved_m_minus;
+    return h;
+}
+
+static void TPWriteBinHeader(FILE *fp, const TPBinHeader &h) {
+    fwrite(&TP_BIN_MARKER, sizeof(int32_t), 1, fp);
+    fwrite(TP_BIN_MAGIC, 1, sizeof(TP_BIN_MAGIC), fp);
+    fwrite(&TP_BIN_VERSION, sizeof(int32_t), 1, fp);
+    fwrite(h.ints, sizeof(int32_t), BI_COUNT, fp);
+    fwrite(h.dbls, sizeof(double), BD_COUNT, fp);
+}
+
+// The ADM mass targets and adm_tol enter the solve only when it searches for
+// the bare masses; par_m_* then is only the first guess. The solved masses
+// are compared with the run's par_m_*, the masses TwoPunctures() evaluates
+// with, so a give_bare_mass 0 file restores only into a run whose par_m_* are
+// the solved masses.
+static bool TPBinDoubleCompared(int field, int give_bare_mass) {
+    switch (field) {
+        case BD_TARGET_M_PLUS:
+        case BD_TARGET_M_MINUS:
+        case BD_ADM_TOL:
+            return give_bare_mass == 0;
+        case BD_PAR_M_PLUS:
+        case BD_PAR_M_MINUS:
+            return give_bare_mass != 0;
+        default:
+            return true;
+    }
+}
+
+// Both sides parse the same decimal text, so equal parameters are bit-equal;
+// 1e-14 relative (about 45 ulp) only absorbs a few roundings on the way.
+static bool TPBinSameDouble(double a, double b) {
+    return fabs(a - b) <= 1e-14 * fmax(fabs(a), fabs(b));
+}
+
+static const char TP_BIN_RERUN[] =
+    "Rerun the tpid solve with these parameters.";
+
+static void TPBinMismatch(const char *fName, const char *name, double in_file,
+                          double in_params, const char *advice) {
+    fprintf(stderr,
+            "ERROR: TPID solver data '%s' does not match the parameters: %s "
+            "is %.16g in the file and %.16g in the parameters. %s\n",
+            fName, name, in_file, in_params, advice);
+    MPI_Abort(TP_MPI_COMM, 1);
+}
+
+// Reads the header after its marker and aborts on the first field that
+// differs from the current parameters.
+static void TPCheckBinHeader(FILE *fp, const char *fName) {
+    char magic[sizeof(TP_BIN_MAGIC)];
+    int32_t version;
+    if (fread(magic, 1, sizeof(magic), fp) != sizeof(magic) ||
+        memcmp(magic, TP_BIN_MAGIC, sizeof(magic)) != 0 ||
+        fread(&version, sizeof(int32_t), 1, fp) != 1) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has a damaged parameter "
+                "header.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    if (version != TP_BIN_VERSION) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has header version %d; this "
+                "build reads version %d.\n",
+                fName, version, TP_BIN_VERSION);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    TPBinHeader file;
+    if (fread(file.ints, sizeof(int32_t), BI_COUNT, fp) != BI_COUNT ||
+        fread(file.dbls, sizeof(double), BD_COUNT, fp) != BD_COUNT) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' is truncated. Rerun the tpid "
+                "solve.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+
+    const TPBinHeader par =
+        TPBinHeaderFromParams(TPID::par_m_plus, TPID::par_m_minus,
+                              TPID::par_m_plus, TPID::par_m_minus);
+    char solved_advice[300];
+    snprintf(solved_advice, sizeof(solved_advice),
+             "TwoPunctures() evaluates with par_m_plus and par_m_minus: set "
+             "them to the solved masses, %.17g and %.17g.",
+             file.dbls[BD_SOLVED_M_PLUS], file.dbls[BD_SOLVED_M_MINUS]);
+    for (int i = 0; i < BI_COUNT; ++i)
+        if (file.ints[i] != par.ints[i])
+            TPBinMismatch(fName, TP_BIN_INT_NAMES[i], file.ints[i],
+                          par.ints[i], TP_BIN_RERUN);
+    for (int i = 0; i < BD_COUNT; ++i)
+        if (TPBinDoubleCompared(i, par.ints[BI_GIVE_BARE_MASS]) &&
+            !TPBinSameDouble(file.dbls[i], par.dbls[i])) {
+            const bool solved =
+                (i == BD_SOLVED_M_PLUS || i == BD_SOLVED_M_MINUS);
+            TPBinMismatch(fName, TP_BIN_DOUBLE_NAMES[i], file.dbls[i],
+                          par.dbls[i], solved ? solved_advice : TP_BIN_RERUN);
+        }
+}
+
+static void TPHeaderlessFile(const char *fName, bool print) {
+    if (TPID::require_bin_header) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has no parameter header and "
+                "require_bin_header is set. Rerun the tpid solve.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    if (print)
+        fprintf(stderr,
+                "WARNING: TPID solver data '%s' has no parameter header, so "
+                "nothing checks that it was solved for these parameters. "
+                "Rerun the tpid solve, or set require_bin_header to refuse "
+                "such files.\n",
+                fName);
+}
+
 void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
              double *J1, double *J2, double *J3, const char *fprefix) {
+    // the bare mass search overwrites TPID::par_m_*
+    const double par_m_plus = TPID::par_m_plus, par_m_minus = TPID::par_m_minus;
     *mp = TPID::par_m_plus;
     *mm = TPID::par_m_minus;
     enum GRID_SETUP_METHOD { GSM_Taylor_expansion, GSM_evaluation };
@@ -451,7 +672,18 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                    (double)M_m);
             printf("ADM mass tolerance: %g\n", (double)TPID::adm_tol);
 
+            /* The ADM mass sums O(1) terms, so its roundoff is a few ulp; a
+               tolerance under 1e-14 relative (about 50 ulp) can stall above
+               the error floor. */
+            if (TPID::adm_tol < 1e-14 * fmax(M_p, M_m))
+                printf(
+                    "WARNING: adm_tol=%g is below double precision for target "
+                    "ADM masses M_p=%g, M_m=%g; the bare mass iteration may "
+                    "not converge.\n",
+                    (double)TPID::adm_tol, (double)M_p, (double)M_m);
+
             /* Loop until both ADM masses are within adm_tol of their target */
+            int adm_iter = 0;
             do {
                 printf("Bare masses: mp=%.15g, mm=%.15g\n", (double)*mp,
                        (double)*mm);
@@ -474,6 +706,18 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                 printf("ADM mass error: M_p_err=%.15g, M_m_err=%.15g\n",
                        mp_adm_err, mm_adm_err);
 
+                if (++adm_iter >= TP_ADM_MAX_ITER &&
+                    !(mp_adm_err <= TPID::adm_tol &&
+                      mm_adm_err <= TPID::adm_tol)) {
+                    fprintf(stderr,
+                            "ERROR: bare mass iteration did not reach "
+                            "adm_tol=%g in %d iterations (last errors "
+                            "M_p_err=%.15g, M_m_err=%.15g). Raise adm_tol.\n",
+                            (double)TPID::adm_tol, TP_ADM_MAX_ITER, mp_adm_err,
+                            mm_adm_err);
+                    MPI_Abort(TP_MPI_COMM, 1);
+                }
+
                 /* Invert the ADM mass equation and update the bare mass guess
                    so that it gives the correct target ADM masses */
                 tmp =
@@ -495,8 +739,8 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
                 TPID::par_m_plus = *mp;
                 TPID::par_m_minus = *mm;
 
-            } while ((mp_adm_err > TPID::adm_tol) ||
-                     (mm_adm_err > TPID::adm_tol));
+            } while (!(mp_adm_err <= TPID::adm_tol &&
+                       mm_adm_err <= TPID::adm_tol));
 
             printf("Found bare masses.");
         }
@@ -576,10 +820,15 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
     FILE *write_ptr;
     write_ptr = fopen(fName, "wb");  // w for write, b for binary
     if (write_ptr == NULL) {
-        printf("tpid solver data write failed\n");
-        return;
+        fprintf(stderr,
+                "ERROR: could not open '%s' for writing the TPID solver data.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
     }
 
+    const TPBinHeader header =
+        TPBinHeaderFromParams(par_m_plus, par_m_minus, *mp, *mm);
+    TPWriteBinHeader(write_ptr, header);
     fwrite(&ntotal, sizeof(int), 1, write_ptr);
     fwrite(F, sizeof(double), ntotal - 1, write_ptr);
 
@@ -631,6 +880,17 @@ void TPStore(double *mp, double *mm, double *mp_adm, double *mm_adm, double *E,
     return;
 }
 
+static void TPReadChecked(double *dst, size_t count, FILE *fp,
+                          const char *fName) {
+    if (fread(dst, sizeof(double), count, fp) != count) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' is truncated. Rerun the tpid "
+                "solve.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+}
+
 void TPRestore(CCTK_REAL *&F, derivs &u, derivs &v, derivs &cf_v,
                const char *fprefix, bool mpi_bcast) {
     int rank, npes;
@@ -642,57 +902,71 @@ void TPRestore(CCTK_REAL *&F, derivs &u, derivs &v, derivs &cf_v,
 
     int ntotal;
     FILE *read_ptr;
-    size_t fr_st = 0;
-
     read_ptr = fopen(fName, "rb");  // w for write, b for binary
     if (read_ptr == NULL) {
-        printf("tpid solver data read failed\n");
-        return;
+        // TPRestore never returns without data: callers use F, u, v, cf_v.
+        fprintf(stderr,
+                "ERROR: could not open TPID solver data '%s'. Run the tpid "
+                "solve first or check tpid_file_prefix.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
     }
 
     if (mpi_bcast) MPI_Barrier(TP_MPI_COMM);
     if (!rank && mpi_bcast) std::cout << "TPID data read begin: " << std::endl;
 
-    fr_st = fread(&ntotal, sizeof(int), 1, read_ptr);
+    if (fread(&ntotal, sizeof(int), 1, read_ptr) != 1) ntotal = 0;
+    const bool has_header = (ntotal == TP_BIN_MARKER);
+    if (has_header) {
+        TPCheckBinHeader(read_ptr, fName);
+        if (fread(&ntotal, sizeof(int), 1, read_ptr) != 1) ntotal = 0;
+    }
+    if (ntotal < 2) {
+        fprintf(stderr,
+                "ERROR: TPID solver data '%s' has no valid array size.\n",
+                fName);
+        MPI_Abort(TP_MPI_COMM, 1);
+    }
+    if (!has_header) TPHeaderlessFile(fName, !rank || !mpi_bcast);
 
     F = dvector(0, ntotal - 1);
     TCP_allocate_derivs(&u, ntotal);
     TCP_allocate_derivs(&v, ntotal);
     TCP_allocate_derivs(&cf_v, ntotal);
 
-    fr_st = fread(F, sizeof(double), ntotal - 1, read_ptr);
-    fr_st = fread(u.d0, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d1, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d2, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d3, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d11, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d12, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d13, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d22, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d23, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(u.d33, sizeof(double), ntotal, read_ptr);
+    TPReadChecked(F, ntotal - 1, read_ptr, fName);
+    TPReadChecked(u.d0, ntotal, read_ptr, fName);
+    TPReadChecked(u.d1, ntotal, read_ptr, fName);
+    TPReadChecked(u.d2, ntotal, read_ptr, fName);
+    TPReadChecked(u.d3, ntotal, read_ptr, fName);
+    TPReadChecked(u.d11, ntotal, read_ptr, fName);
+    TPReadChecked(u.d12, ntotal, read_ptr, fName);
+    TPReadChecked(u.d13, ntotal, read_ptr, fName);
+    TPReadChecked(u.d22, ntotal, read_ptr, fName);
+    TPReadChecked(u.d23, ntotal, read_ptr, fName);
+    TPReadChecked(u.d33, ntotal, read_ptr, fName);
 
-    fr_st = fread(v.d0, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d1, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d2, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d3, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d11, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d12, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d13, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d22, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d23, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(v.d33, sizeof(double), ntotal, read_ptr);
+    TPReadChecked(v.d0, ntotal, read_ptr, fName);
+    TPReadChecked(v.d1, ntotal, read_ptr, fName);
+    TPReadChecked(v.d2, ntotal, read_ptr, fName);
+    TPReadChecked(v.d3, ntotal, read_ptr, fName);
+    TPReadChecked(v.d11, ntotal, read_ptr, fName);
+    TPReadChecked(v.d12, ntotal, read_ptr, fName);
+    TPReadChecked(v.d13, ntotal, read_ptr, fName);
+    TPReadChecked(v.d22, ntotal, read_ptr, fName);
+    TPReadChecked(v.d23, ntotal, read_ptr, fName);
+    TPReadChecked(v.d33, ntotal, read_ptr, fName);
 
-    fr_st = fread(cf_v.d0, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d1, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d2, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d3, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d11, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d12, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d13, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d22, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d23, sizeof(double), ntotal, read_ptr);
-    fr_st = fread(cf_v.d33, sizeof(double), ntotal, read_ptr);
+    TPReadChecked(cf_v.d0, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d1, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d2, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d3, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d11, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d12, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d13, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d22, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d23, ntotal, read_ptr, fName);
+    TPReadChecked(cf_v.d33, ntotal, read_ptr, fName);
 
     if (mpi_bcast) MPI_Barrier(TP_MPI_COMM);
     if (!rank && mpi_bcast)

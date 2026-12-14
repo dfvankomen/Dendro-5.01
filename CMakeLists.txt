@@ -858,6 +858,152 @@ if(BUILD_DENDRO_EXAMPLES)
     target_link_libraries(testGwExtract PRIVATE dendro_gr)
   endif()
 
+  # TPRestore must abort on a missing or truncated tpid solver file. The
+  # solver-side grUtils.h and parameters.h are replaced by empty stubs.
+  if(TARGET dendro_gr)
+    # TPID.cpp holds main() of the tpid tool
+    set(TP_SOLVER_SRC ${DENDRO_GR_TWOPUNCTURES_SRC})
+    list(FILTER TP_SOLVER_SRC EXCLUDE REGEX "TPID\\.cpp$")
+    dendro_add_example(testTPRestoreAbort test/src/testTPRestoreAbort.cpp
+                       test/src/tpidTestParams.cpp ${TP_SOLVER_SRC}
+                       GR/TwoPunctures/EM.cpp)
+    target_include_directories(testTPRestoreAbort PRIVATE test/tp_stub)
+    target_compile_options(testTPRestoreAbort PRIVATE -fext-numeric-literals)
+    target_link_libraries(testTPRestoreAbort PRIVATE dendro_gr quadmath)
+    set(TP_RESTORE_RUN ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testTPRestoreAbort>)
+    add_test(NAME testTPRestoreAbort_missing
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "${CMAKE_CURRENT_BINARY_DIR}/tp_no_such_dir/x_tpid_sol.bin" --
+                     ${TP_RESTORE_RUN} missing
+                     ${CMAKE_CURRENT_BINARY_DIR}/tp_no_such_dir/x)
+    add_test(NAME testTPRestoreAbort_truncated
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "is truncated" --
+                     ${TP_RESTORE_RUN} truncated
+                     ${CMAKE_CURRENT_BINARY_DIR}/tp_truncated)
+    add_test(NAME testTPRestoreAbort_valid
+             COMMAND ${TP_RESTORE_RUN} valid ${CMAKE_CURRENT_BINARY_DIR}/tp_valid)
+    dendro_add_example(testTPAdmLoopCap test/src/testTPAdmLoopCap.cpp
+                       test/src/tpidTestParams.cpp ${TP_SOLVER_SRC}
+                       GR/TwoPunctures/EM.cpp)
+    target_include_directories(testTPAdmLoopCap PRIVATE test/tp_stub)
+    target_compile_options(testTPAdmLoopCap PRIVATE -fext-numeric-literals)
+    target_link_libraries(testTPAdmLoopCap PRIVATE dendro_gr quadmath)
+    add_test(NAME testTPAdmLoopCap
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "did not reach adm_tol" "WARNING: adm_tol" --
+                     ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testTPAdmLoopCap>
+                     ${CMAKE_CURRENT_BINARY_DIR}/tp_adm_loop)
+    set_tests_properties(testTPAdmLoopCap PROPERTIES TIMEOUT 120)
+    set_tests_properties(testTPRestoreAbort_missing testTPRestoreAbort_truncated
+                         testTPRestoreAbort_valid PROPERTIES TIMEOUT 120)
+
+    # TPRestore checks the parameter header TPStore writes.
+    dendro_add_example(testTPBinHeader test/src/testTPBinHeader.cpp
+                       test/src/tpidTestParams.cpp ${TP_SOLVER_SRC}
+                       GR/TwoPunctures/EM.cpp)
+    target_include_directories(testTPBinHeader PRIVATE test/tp_stub)
+    target_compile_options(testTPBinHeader PRIVATE -fext-numeric-literals)
+    target_link_libraries(testTPBinHeader PRIVATE dendro_gr quadmath)
+    set(TP_HEADER_RUN ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1
+                      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testTPBinHeader>)
+    set(TP_HEADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/tp_header)
+    file(MAKE_DIRECTORY ${TP_HEADER_DIR})
+    function(tp_header_abort_test MODE EXPECTED)
+      add_test(NAME testTPBinHeader_${MODE}
+               COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                       "${EXPECTED}" -- ${TP_HEADER_RUN} ${MODE}
+                       ${TP_HEADER_DIR}/${MODE})
+    endfunction()
+    tp_header_abort_test(mass
+        "par_m_plus is 0.48 in the file and 0.6 in the parameters")
+    tp_header_abort_test(target_mass
+        "target_M_plus is 0.5 in the file and 0.55 in the parameters")
+    tp_header_abort_test(momentum
+        "par_P_plus[1] is 0.11 in the file and 0.2 in the parameters")
+    tp_header_abort_test(separation
+        "par_b is 3 in the file and 4 in the parameters")
+    tp_header_abort_test(resolution
+        "npoints_A is 8 in the file and 10 in the parameters")
+    tp_header_abort_test(version "has header version 2")
+    tp_header_abort_test(tolerance "par_b is 3 in the file and 3.00000000000")
+    tp_header_abort_test(tolerance_edge
+        "par_P_plus[1] is 0.11 in the file and 0.1100000000000022 in the parameters")
+    tp_header_abort_test(nan_in_file
+        "par_b is nan in the file and 3 in the parameters")
+    tp_header_abort_test(nan_in_parameters
+        "par_b is 3 in the file and nan in the parameters")
+    tp_header_abort_test(truncated_header "is truncated")
+    tp_header_abort_test(truncated_body "is truncated")
+    tp_header_abort_test(bad_magic "has a damaged parameter header")
+    add_test(NAME testTPBinHeader_headerless_refused
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "has no parameter header and require_bin_header is set"
+                     -- ${TP_HEADER_RUN} headerless_refused
+                     ${TP_HEADER_DIR}/headerless_refused)
+    add_test(NAME testTPBinHeader_match
+             COMMAND ${TP_HEADER_RUN} match ${TP_HEADER_DIR}/match)
+    add_test(NAME testTPBinHeader_roundoff
+             COMMAND ${TP_HEADER_RUN} roundoff ${TP_HEADER_DIR}/roundoff)
+    add_test(NAME testTPBinHeader_identical
+             COMMAND ${TP_HEADER_RUN} identical ${TP_HEADER_DIR}/identical)
+    add_test(NAME testTPBinHeader_bare_mass_search
+             COMMAND ${TP_HEADER_RUN} bare_mass_search
+                     ${TP_HEADER_DIR}/bare_mass_search)
+    add_test(NAME testTPBinHeader_bare_mass_unsolved
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "solved_m_plus is" "in the file and 0.48 in the parameters"
+                     "set them to the solved masses"
+                     -- ${TP_HEADER_RUN} bare_mass_unsolved
+                     ${TP_HEADER_DIR}/bare_mass_unsolved)
+    add_test(NAME testTPBinHeader_bare_mass_unsolved_minus
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "solved_m_minus is" "set them to the solved masses"
+                     -- ${TP_HEADER_RUN} bare_mass_unsolved_minus
+                     ${TP_HEADER_DIR}/bare_mass_unsolved_minus)
+    add_test(NAME testTPBinHeader_bare_mass_targets
+             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test/src/expectAbort.sh
+                     "solved_m_plus is" "in the file and 0.5 in the parameters"
+                     "set them to the solved masses"
+                     -- ${TP_HEADER_RUN} bare_mass_targets
+                     ${TP_HEADER_DIR}/bare_mass_targets)
+    add_test(NAME testTPBinHeader_tolerance_larger
+             COMMAND ${TP_HEADER_RUN} tolerance_larger
+                     ${TP_HEADER_DIR}/tolerance_larger)
+    add_test(NAME testTPBinHeader_target_ignored
+             COMMAND ${TP_HEADER_RUN} target_ignored
+                     ${TP_HEADER_DIR}/target_ignored)
+    # PASS_REGULAR_EXPRESSION ignores the exit code; the marker is printed
+    # only after TPRestore returns. stdout and stderr may arrive in any order.
+    add_test(NAME testTPBinHeader_headerless
+             COMMAND ${TP_HEADER_RUN} headerless ${TP_HEADER_DIR}/headerless)
+    set_tests_properties(testTPBinHeader_headerless PROPERTIES
+                         PASS_REGULAR_EXPRESSION
+                         "WARNING: TPID solver data .* has no parameter header.*HEADERLESS_RESTORED|HEADERLESS_RESTORED.*WARNING: TPID solver data .* has no parameter header")
+    set_tests_properties(testTPBinHeader_mass testTPBinHeader_target_mass
+                         testTPBinHeader_momentum testTPBinHeader_separation
+                         testTPBinHeader_resolution testTPBinHeader_version
+                         testTPBinHeader_tolerance
+                         testTPBinHeader_tolerance_edge
+                         testTPBinHeader_tolerance_larger
+                         testTPBinHeader_nan_in_file
+                         testTPBinHeader_nan_in_parameters
+                         testTPBinHeader_truncated_header
+                         testTPBinHeader_truncated_body
+                         testTPBinHeader_bad_magic
+                         testTPBinHeader_bare_mass_search
+                         testTPBinHeader_bare_mass_unsolved
+                         testTPBinHeader_bare_mass_unsolved_minus
+                         testTPBinHeader_bare_mass_targets
+                         testTPBinHeader_target_ignored
+                         testTPBinHeader_headerless_refused
+                         testTPBinHeader_match testTPBinHeader_roundoff
+                         testTPBinHeader_identical testTPBinHeader_headerless
+                         PROPERTIES TIMEOUT 120)
+  endif()
+
   dendro_add_example(testLTSBlkVec ODE/examples/testLTSBlkVec.cpp)
   dendro_add_example(testBlkAsyncZeroInit test/src/testBlkAsyncZeroInit.cpp)
   dendro_add_example(dgVecTest FEM/examples/src/dgVecTest.cpp)

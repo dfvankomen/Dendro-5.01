@@ -58,6 +58,9 @@ extern unsigned int nintegration_phi;
 extern bool use_Dilaton;
 extern bool use_Interpolated_solution;
 extern bool replace_lapse_with_sqrt_chi;
+// Defined in TwoPunctures.cpp (default false); set by the solver that reads
+// the parameter file.
+extern bool require_bin_header;
 extern double par_alpha0;
 extern double par_q_plus;
 extern double par_q_minus;
