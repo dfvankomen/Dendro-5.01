@@ -102,6 +102,10 @@ class MeshGPU {
     /**@brief: element to block unzip map offset*/
     DEVICE_UINT* m_e2b_unzip_map_offset   = nullptr;
 
+    /**@brief: per padded unzip point, the element that writes it (highest
+     * index among the writers); makes the GPU unzip deterministic*/
+    DEVICE_UINT* m_unzip_owner            = nullptr;
+
     DEVICE_UINT* m_e2e                    = nullptr;
     DEVICE_UINT* m_e2n_cg                 = nullptr;
     DEVICE_UINT* m_e2n_dg                 = nullptr;
