@@ -11676,6 +11676,9 @@ void Mesh::unzip_scatter(const T* in, T* out, unsigned int dof,
             }
         }
     }  // omp parallel
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    this->applyCenteredFill(in, out, dof, blk_filter);
+#endif
     return;
 #endif
 
@@ -12015,6 +12018,9 @@ void Mesh::unzip_scatter(const T* in, T* out, unsigned int dof,
             }
         }
     }
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    this->applyCenteredFill(in, out, dof, blk_filter);
+#endif
 }
 
 template <typename T>
@@ -12210,6 +12216,9 @@ void Mesh::unzip_scatter_batch(const T* const* ins, T* const* outs,
             }
         }
     }  // omp parallel
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    this->applyCenteredFill(ins, outs, n_vars);
+#endif
 #endif
 }
 
@@ -12453,6 +12462,9 @@ void Mesh::unzip_scatter_batch_ref(const T* const* ins, T* const* outs,
             last_ele_tls = UINT_MAX;
         }
     }  // omp parallel
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+    this->applyCenteredFill(ins, outs, n_vars);
+#endif
 #endif
 }
 
@@ -13674,5 +13686,64 @@ void Mesh::unzipDG(const T* in, T* out, unsigned int dof) {
     // unzip all the blocks.
     this->unzipDG(in, out, blkIDs.data(), blkIDs.size(), dof);
 }
+
+#ifdef DENDRO_UNZIP_CENTERED_FILL
+template <typename T>
+void Mesh::applyCenteredFill(const T* in, T* out, unsigned int dof,
+                             int blk_filter) {
+    const std::size_t cgSz = this->getDegOfFreedom();
+    const std::size_t unSz = this->getDegOfFreedomUnZip();
+    std::vector<const T*> ins(dof);
+    std::vector<T*> outs(dof);
+    for (unsigned int v = 0; v < dof; v++) {
+        ins[v]  = in + v * cgSz;
+        outs[v] = out + v * unSz;
+    }
+    this->applyCenteredFill(ins.data(), outs.data(), dof, blk_filter);
+}
+
+template <typename T>
+void Mesh::applyCenteredFill(const T* const* ins, T* const* outs,
+                             unsigned int nv, int blk_filter) {
+    if (!m_uiIsActive || !m_uiCFEnabled || nv == 0) return;
+    if (!m_uiCFPlanBuilt) buildCenteredFillPlan();
+    if (m_uiCFPlan.empty()) return;
+    typedef cf::Lanes<T> K;
+    constexpr unsigned int VB = K::L;  // variables per pass: the inner SIMD lane
+    const ot::Block* blkList  = m_uiLocalBlockList.data();
+    const double* const W     = m_uiCFWeights.w.data();
+    const int* const S0       = m_uiCFWeights.s0.data();
+
+    // threads only in the hybrid build, like the other unzip paths
+#if defined(DENDRO_UNZIP_OMP)
+#pragma omp parallel
+#endif
+    {
+        std::vector<T> boxStore;
+#if defined(DENDRO_UNZIP_OMP)
+#pragma omp for schedule(dynamic, 1)
+#endif
+        for (std::size_t pi = 0; pi < m_uiCFPlan.size(); pi++) {
+            const CenteredFillBlockPlan& P = m_uiCFPlan[pi];
+            if (blk_filter >= 0 &&
+                (int)blkList[P.blk].getBlockType() != blk_filter)
+                continue;
+            boxStore.resize((std::size_t)P.bx * P.by * P.bz * VB + 64 / sizeof(T));
+            T* const box = (T*)(((std::uintptr_t)boxStore.data() + 63) & ~(std::uintptr_t)63);
+            const std::size_t off = blkList[P.blk].getOffset();
+            for (unsigned int v0 = 0; v0 < nv; v0 += VB) {
+                const unsigned int vb = std::min(VB, nv - v0);
+                const T* iv[VB];
+                T* ov[VB];
+                for (unsigned int v = 0; v < VB; v++) {  // spare lanes repeat the last
+                    iv[v]  = ins[v0 + std::min(v, vb - 1)];
+                    ov[v]  = outs[v0 + std::min(v, vb - 1)] + off;
+                }
+                cf::replayBlock(P, box, iv, ov, vb, W, S0);
+            }
+        }
+    }
+}
+#endif
 
 }  // namespace ot
