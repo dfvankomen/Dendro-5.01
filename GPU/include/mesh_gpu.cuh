@@ -1524,9 +1524,26 @@ GLOBAL_FUNC __launch_bounds__(64) void __unzip_cg__2(
     return;
 }
 
+/**
+ * @brief Writes val at padded point pt of out only if ele owns pt (see
+ * MeshGPU::m_unzip_owner); in claim mode records ele as a candidate owner.
+ */
+template <typename T>
+DEVICE_FUNC inline void __unzip_put__(DEVICE_UINT* const owner, bool claim,
+                                      DEVICE_UINT ele, DEVICE_UINT pt,
+                                      T* const out, T val) {
+    if (claim)
+        atomicMax(owner + pt, ele);
+    else if (owner[pt] == ele)
+        out[pt] = val;
+}
+
+// Padding writers can disagree (direct vs interpolated at hanging faces); the
+// owner map picks the highest element index, as the CPU unzip does.
 template <typename T, DEVICE_UINT p, DEVICE_UINT PW>
 GLOBAL_FUNC void __unzip_cg1__2(const MeshGPU* const dptr_mesh,
-                                const T* const dptr_in, T* const dptr_out) {
+                                const T* const dptr_in, T* const dptr_out,
+                                bool claim) {
     const DEVICE_UINT ele      = GPUDevice::block_id_x();
     // const DEVICE_UINT blk_id = GPUDevice::block_id_y();
     const DEVICE_UINT var      = GPUDevice::block_id_z();
@@ -1576,7 +1593,7 @@ GLOBAL_FUNC void __unzip_cg1__2(const MeshGPU* const dptr_mesh,
     GPUDevice::sync_threads();
 
     if (hflag != 0) {
-        if (tx < nx && ty < nx)
+        if (tx < nx && ty < nx && !claim)
             for (DEVICE_INT tz = 0; tz < nx; tz++)
                 v3[0][IDX_DG(tx, ty, tz)] =
                     dptr_in[var * cg_sz +
@@ -1625,7 +1642,7 @@ GLOBAL_FUNC void __unzip_cg1__2(const MeshGPU* const dptr_mesh,
         }
 
     } else {
-        if (tx < nx && ty < nx)
+        if (tx < nx && ty < nx && !claim)
             for (DEVICE_INT tz = 0; tz < nx; tz++)
                 dgVec[IDX_DG(tx, ty, tz)] =
                     dptr_in[var * cg_sz +
@@ -1702,8 +1719,10 @@ GLOBAL_FUNC void __unzip_cg1__2(const MeshGPU* const dptr_mesh,
                     const DEVICE_INT kkz    = std::round((zz - zmin) * invhh);
 
                     if ((kkz >= 0 && kkz < lz))
-                        dptr_out[var * unzip_sz + offset + kkz * lx * ly +
-                                 jjy * lx + iix] = dgVec[IDX_DG(tx, ty, tz)];
+                        __unzip_put__(dptr_mesh->m_unzip_owner, claim, ele,
+                                      offset + kkz * lx * ly + jjy * lx + iix,
+                                      dptr_out + var * unzip_sz,
+                                      dgVec[IDX_DG(tx, ty, tz)]);
                 }
             }
 
@@ -1731,9 +1750,11 @@ GLOBAL_FUNC void __unzip_cg1__2(const MeshGPU* const dptr_mesh,
                         const DEVICE_INT kkz = std::round((zz - zmin) * invhh);
 
                         if ((kkz >= 0 && kkz < lz))
-                            dptr_out[var * unzip_sz + offset + kkz * lx * ly +
-                                     jjy * lx + iix] =
-                                dgVec[IDX_DG(tx, ty, tz)];
+                            __unzip_put__(
+                                dptr_mesh->m_unzip_owner, claim, ele,
+                                offset + kkz * lx * ly + jjy * lx + iix,
+                                dptr_out + var * unzip_sz,
+                                dgVec[IDX_DG(tx, ty, tz)]);
                     }
                 }
             }
@@ -1798,9 +1819,11 @@ GLOBAL_FUNC void __unzip_cg1__2(const MeshGPU* const dptr_mesh,
                             //     jjy*lx + iix] =
                             //     u_refine[child][IDX_DG(tx,ty,tz)];
                             if ((kkz >= 0 && kkz < lz))
-                                dptr_out[var * unzip_sz + offset +
-                                         kkz * lx * ly + jjy * lx + iix] =
-                                    v3[1][IDX_DG(tx, ty, tz)];
+                                __unzip_put__(
+                                    dptr_mesh->m_unzip_owner, claim, ele,
+                                    offset + kkz * lx * ly + jjy * lx + iix,
+                                    dptr_out + var * unzip_sz,
+                                    v3[1][IDX_DG(tx, ty, tz)]);
                         }
                     }
                 }
@@ -2505,7 +2528,7 @@ void MeshGPU::unzip_cg(const ot::Mesh* const pMesh,
     // gb.x, gb.y, gb.z, tb.x, tb.y, tb.z);
     //__unzip_cg__2<T,6,3> <<<gb,tb,0,s>>> (dptr_mesh, dptr_in,dptr_out);
     DENDRO_GPU_ZIP_DISPATCH(m_ele_order, __unzip_cg1__2, gb, tb, s, dptr_mesh,
-                            dptr_in, dptr_out);
+                            dptr_in, dptr_out, false);
 }
 
 template <typename T, typename stream>
