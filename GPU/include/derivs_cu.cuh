@@ -106,6 +106,9 @@ inline DEVICE_FUNC void __deriv644_x(DEVICE_REAL* const Du,
         }
     }
 
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
+
     return;
 }
 
@@ -206,6 +209,9 @@ inline DEVICE_FUNC void __deriv644_xx(DEVICE_REAL* const DDu,
         }
     }
 
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
+
     return;
 }
 
@@ -303,6 +309,9 @@ inline DEVICE_FUNC void __deriv644_y(DEVICE_REAL* const Du,
                             idx_by_12;
         }
     }
+
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
 
     return;
 }
@@ -410,6 +419,9 @@ inline DEVICE_FUNC void __deriv644_yy(DEVICE_REAL* const DDu,
         }
     }
 
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
+
     return;
 }
 
@@ -507,6 +519,9 @@ inline DEVICE_FUNC void __deriv644_z(DEVICE_REAL* const Du,
                             idx_by_12;
         }
     }
+
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
 
     return;
 }
@@ -613,6 +628,9 @@ inline DEVICE_FUNC void __deriv644_zz(DEVICE_REAL* const DDu,
         }
     }
 
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
+
     return;
 }
 
@@ -709,6 +727,9 @@ inline DEVICE_FUNC void __ko_deriv42_x(DEVICE_REAL* const Du,
                                 spr3;
         }
     }
+
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
 }
 
 template <int pw, int pencils, int pencil_sz>
@@ -807,6 +828,9 @@ inline DEVICE_FUNC void __ko_deriv42_y(DEVICE_REAL* const Du,
                             spr3;
         }
     }
+
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
 }
 
 template <int pw, int pencils, int pencil_sz>
@@ -907,6 +931,9 @@ inline DEVICE_FUNC void __ko_deriv42_z(DEVICE_REAL* const Du,
                             spr3;
         }
     }
+
+    // NOTE: barrier protects the shared tile from reuse by the next call.
+    GPUDevice::sync_threads();
 }
 
 #define IDX_B(i, j, k) ((i) + nx * ((j) + nx * (k)))

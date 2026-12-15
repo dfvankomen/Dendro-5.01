@@ -966,5 +966,12 @@ if(BUILD_DENDRO_EXAMPLES)
                          testMeshGpuVsCpu_eO8 testMeshGpuVsCpu_2rank
                          PROPERTIES TIMEOUT 600 LABELS gpu
                                     SKIP_RETURN_CODE 77)
+
+    add_executable(testDerivsBackToBack ${CMAKE_CURRENT_SOURCE_DIR}/GPU/src/testDerivsBackToBack.cu)
+    target_link_libraries(testDerivsBackToBack PRIVATE dendro5)
+    target_include_directories(testDerivsBackToBack PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/GPU/include)
+    add_test(NAME testDerivsBackToBack COMMAND testDerivsBackToBack 2048 10)
+    set_tests_properties(testDerivsBackToBack PROPERTIES TIMEOUT 300 LABELS gpu
+                                                         SKIP_RETURN_CODE 77)
   endif()
 endif()
