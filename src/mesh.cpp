@@ -10150,6 +10150,10 @@ void Mesh::performBlocksSetup(unsigned int cLev, unsigned int *tag,
     m_uiZipPlanCgIdx.clear();
     m_uiZipPlanCgIdx.shrink_to_fit();
 #endif
+#if defined(DENDRO_UNZIP_CENTERED_FILL)
+    m_uiCFPlanBuilt = false;
+    m_uiCFPlan.clear();
+#endif
 #if defined(DENDRO_UNZIP_PLAN)
     m_uiUnzipPlanBuilt = false;
     m_uiUnzipOpOffset.clear();
@@ -14599,9 +14603,7 @@ void Mesh::computeTreeNodeOwnerProc(const ot::TreeNode *pNodes, unsigned int n,
                      w < key_merged[k].getOwnerList()->size(); w++) {
                     const unsigned kowner =
                         (*(key_merged[k].getOwnerList()))[w];
-                    if (kowner >= 0) {
-                        ownerranks[kowner] = p;
-                    }
+                    ownerranks[kowner] = p;
                 }
             }
         }
