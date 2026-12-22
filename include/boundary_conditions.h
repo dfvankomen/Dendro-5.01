@@ -2,9 +2,9 @@
  * @file boundary_conditions.h
  * @brief Outer boundary conditions for Dendro solvers.
  *
- * Rhs form (dirichlet_rhs, static_rhs, outflow_rhs, robin_rhs, neumann_rhs,
- * sommerfeld_rhs): applied to one unzipped block after its interior rhs, on
- * blocks with bflag != 0. pmin/pmax are the block's padded physical extent (as in
+ * Rhs form (dirichlet_rhs, static_rhs, outflow_rhs, exact_incoming_rhs,
+ * robin_rhs, neumann_rhs, sommerfeld_rhs): applied to one unzipped block after
+ * its interior rhs, on blocks with bflag != 0. pmin/pmax are the block's padded physical extent (as in
  * ot::BlockGeometry), so node (i, j, k) sits at pmin + (i, j, k) h; pw is the
  * padding width. Face-node kinds act only on nodes lying on a physical face; the
  * nodes behind keep the solver's own stencils and closures.
@@ -148,6 +148,24 @@ inline void static_rhs(double* f_rhs, const double* pmin, const double* pmax,
 }
 
 /**
+ * v = the sum of vel[d] over the faces in the mask; returns their number, so
+ * v / n is the mean velocity used on edges and corners.
+ */
+inline unsigned int sum_face_velocity(const double vel[6][3], unsigned int faces,
+                                      double v[3]) {
+    v[0] = v[1] = v[2] = 0.0;
+    unsigned int n     = 0;
+    for (unsigned int d = 0; d < 6; d++) {
+        if (!(faces & (1u << d))) continue;
+        v[0] += vel[d][0];
+        v[1] += vel[d][1];
+        v[2] += vel[d][2];
+        n++;
+    }
+    return n;
+}
+
+/**
  * Outflow, the first-order characteristic condition with zero incoming data:
  * f_t = -v . grad f, where vel[face] is the outgoing characteristic velocity
  * through that face (c n for speed c; K n / sqrt(n.K.n) for u_tt = K:grad grad u).
@@ -164,16 +182,35 @@ inline void outflow_rhs(double* f_rhs, const double* dxf, const double* dyf,
     for_each_face_node_on(
         pmin, pmax, sz, bflag, pw,
         [&](unsigned int pp, double, double, double, unsigned int faces) {
-            double v[3] = {0.0, 0.0, 0.0};
-            unsigned int n = 0;
-            for (unsigned int d = 0; d < 6; d++) {
-                if (!(faces & (1u << d))) continue;
-                v[0] += vel[d][0];
-                v[1] += vel[d][1];
-                v[2] += vel[d][2];
-                n++;
-            }
+            double v[3];
+            const unsigned int n = sum_face_velocity(vel, faces, v);
             f_rhs[pp] = -(v[0] * dxf[pp] + v[1] * dyf[pp] + v[2] * dzf[pp]) / n;
+        });
+}
+
+/**
+ * Outflow with exact incoming data: outflow_rhs plus g_in = f*_t + v . grad f*
+ * of an exact solution f*, with the same v. Then
+ * f_t = f*_t - v . (grad f - grad f*), so at f = f* the only error left is that
+ * of the discrete gradient. exact(x, y, z, g) writes
+ * g = {f*_t, f*_x, f*_y, f*_z} at the node, at the stage time.
+ */
+template <typename G>
+inline void exact_incoming_rhs(double* f_rhs, const double* dxf,
+                               const double* dyf, const double* dzf,
+                               const double* pmin, const double* pmax,
+                               const unsigned int* sz, unsigned int bflag,
+                               unsigned int pw, const double vel[6][3],
+                               G&& exact) {
+    if (bflag == 0) return;
+    outflow_rhs(f_rhs, dxf, dyf, dzf, pmin, pmax, sz, bflag, pw, vel);
+    for_each_face_node_on(
+        pmin, pmax, sz, bflag, pw,
+        [&](unsigned int pp, double x, double y, double z, unsigned int faces) {
+            double v[3], g[4];
+            const unsigned int n = sum_face_velocity(vel, faces, v);
+            exact(x, y, z, g);
+            f_rhs[pp] += g[0] + (v[0] * g[1] + v[1] * g[2] + v[2] * g[3]) / n;
         });
 }
 
