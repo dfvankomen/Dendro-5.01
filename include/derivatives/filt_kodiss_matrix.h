@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -79,9 +80,16 @@ class MatrixKODiss : public Filters {
                 for (unsigned int q = 0; q < n; q++)
                     for (unsigned int r = 0; r < n; r++) e[idx(c, q, r)] = 1.0;
                 std::fill(out.begin(), out.end(), 0.0);
-                stencil_->do_full_filter(e.data(), out.data(), wx.data(),
-                                         wy.data(), wz.data(), 1.0, 1.0, 1.0,
-                                         1.0, sz, bf);
+                try {
+                    stencil_->do_full_filter(e.data(), out.data(), wx.data(),
+                                             wy.data(), wz.data(), 1.0, 1.0,
+                                             1.0, 1.0, sz, bf);
+                } catch (const std::runtime_error &) {
+                    // too short for both closures: refused at use, not here
+                    if (b != LEFTRIGHT_BOUNDARY) throw;
+                    st->leftright_valid = false;
+                    break;
+                }
                 for (unsigned int r = p_pw; r < n - p_pw; r++)
                     (*D)[r + n * c] = out[idx(r, p_pw, p_pw)];
             }

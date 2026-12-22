@@ -1,5 +1,7 @@
 #include "derivatives/filt_kodiss_explicit.h"
 
+#include <stdexcept>
+
 namespace dendroderivs {
 
 /*----------------------------------------------------------------------
@@ -305,10 +307,22 @@ template void ko_deriv21_z<5>(double *const Dzu, const double *const u,
  *
  *
  *----------------------------------------------------------------------*/
+// each KO4 closure reads six active points; with both faces closed a shorter
+// line would read padding that nothing fills
+static inline void check_ko4_closures_fit(const int active, const unsigned bflag,
+                                          const unsigned lo,
+                                          const unsigned hi) {
+    if (active < 6 && (bflag & (1u << lo)) && (bflag & (1u << hi)))
+        throw std::runtime_error(
+            "KO4: both faces of an axis are closed and the closure rows do not "
+            "fit. Use a larger block.");
+}
+
 template <unsigned int P>
 void ko_deriv42_x(double *const Du, const double *const u, const double dx,
                   const unsigned int *sz, unsigned bflag) {
     static_assert(P >= 3 && P <= 5, "P must be between 3 and 5 (for now)!");
+    check_ko4_closures_fit(sz[0] - 2 * P, bflag, OCT_DIR_LEFT, OCT_DIR_RIGHT);
     double pre_factor_6_dx  = -1.0 / 64.0 / dx;
 
     double smr3             = 59.0 / 48.0 * 64 * dx;
@@ -429,6 +443,7 @@ template <unsigned int P>
 void ko_deriv42_y(double *const Du, const double *const u, const double dy,
                   const unsigned int *sz, unsigned bflag) {
     static_assert(P >= 3 && P <= 5, "P must be between 3 and 5 (for now)!");
+    check_ko4_closures_fit(sz[1] - 2 * P, bflag, OCT_DIR_DOWN, OCT_DIR_UP);
     double pre_factor_6_dy  = -1.0 / 64.0 / dy;
 
     double smr3             = 59.0 / 48.0 * 64 * dy;
@@ -548,6 +563,7 @@ template <unsigned int P>
 void ko_deriv42_z(double *const Du, const double *const u, const double dz,
                   const unsigned int *sz, unsigned bflag) {
     static_assert(P >= 3 && P <= 5, "P must be between 3 and 5 (for now)!");
+    check_ko4_closures_fit(sz[2] - 2 * P, bflag, OCT_DIR_BACK, OCT_DIR_FRONT);
     double pre_factor_6_dz  = -1.0 / 64.0 / dz;
 
     double smr3             = 59.0 / 48.0 * 64 * dz;
