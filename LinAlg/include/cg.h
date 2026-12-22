@@ -81,6 +81,9 @@ int CG(ot::Mesh* mesh, Real* x, Real* b, int max_iter, Real& tol) {
             r0[i] = b[i] - Ax[i];
             p[i]  = r0[i];
         }
+        // boundary rows are not unknowns: keep them out of the residual and p
+        fem::operators::poisson::applyDirichletBoundary(mesh, r0, 0.0);
+        fem::operators::poisson::applyDirichletBoundary(mesh, p, 0.0);
 
         if (normb == 0.0) normb = 1;
 
@@ -107,6 +110,9 @@ int CG(ot::Mesh* mesh, Real* x, Real* b, int max_iter, Real& tol) {
         if (status != 0) {
             for (unsigned int i = 1; i <= max_iter; i++) {
                 fem::operators::poisson::matvec(mesh, p, Ap, false);
+                // the matvec fills the boundary rows, which would enter the
+                // residual test and beta
+                fem::operators::poisson::applyDirichletBoundary(mesh, Ap, 0.0);
 
                 alpha = (dot(r0 + nodeLocalBegin, r0 + nodeLocalBegin,
                              local_dof, activeComm) /
