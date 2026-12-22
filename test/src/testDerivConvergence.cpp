@@ -15,10 +15,12 @@
 //
 // To run: ./testDerivConvergence [csv_out_path]
 //
-// The test uses fixed eleorder = 6 (i.e. padding width pw = 3). The active
+// The test uses fixed eleorder = 6 (i.e. padding width pw = 3, or 4 under
+// DENDRO_WIDE_PADDING, with the same active sizes). The active
 // region within each block is (n - 2*pw)^3 cells; the boundary stencils
 // from the scheme apply to the first/last few active cells along each
-// axis. The E8 family needs pw >= 4 and is swept again at eleorder 8 and 10.
+// axis. The E8 family needs pw >= 4 and is swept again at pw 4 and 5 (eleorder
+// 8 and 10, or 6 and 8 under DENDRO_WIDE_PADDING).
 //
 // To keep the test function's smoothness independent of h, the spatial
 // extent of the active region is held fixed at L = 1; only the number of
@@ -44,7 +46,7 @@ using namespace dendroderivs;
 
 // fixed configuration for the test
 static unsigned int ELEORDER           = 6;
-static unsigned int PW                 = ELEORDER / 2;            // = 3
+static unsigned int PW                 = DENDRO_PAD_WIDTH_FOR_ORDER(ELEORDER);
 static constexpr double L_ACTIVE       = 1.0;                     // active extent
 
 // active block sizes to sweep. n_active = n - 2*pw is the matrix dimension.
@@ -59,16 +61,20 @@ static constexpr double L_ACTIVE       = 1.0;                     // active exte
 //   49 |   43     | 1/42  = 0.02381
 //
 // six h values spanning ~7x, enough for a robust log-log slope fit.
-static std::vector<unsigned int> N_SWEEP = {13, 17, 21, 25, 33, 49};
+// n is listed for the eleorder/2 padding; wide padding adds EX_PAD to it.
+static constexpr unsigned int EX_PAD = 2 * DENDRO_WIDE_PADDING_EXTRA;
+static std::vector<unsigned int> N_SWEEP = {13 + EX_PAD, 17 + EX_PAD,
+                                            21 + EX_PAD, 25 + EX_PAD,
+                                            33 + EX_PAD, 49 + EX_PAD};
 
 // width (in cells) of the "boundary" region for splitting RMSE. Active
 // cells within K_BDRY of any active face count as boundary; the rest are
-// interior. K_BDRY = PW (the padding width) is the conservative choice:
+// interior. K_BDRY = eleorder/2 is the conservative choice:
 // matrix-form schemes typically have 2 boundary rows, but the loop-based
-// explicit schemes use biased stencils up to PW cells from the boundary,
-// so picking PW guarantees "interior" cells use only the centered stencil
-// for every scheme in the registry.
-static unsigned int K_BDRY = PW;
+// explicit schemes use biased stencils up to that many cells from the
+// boundary, so "interior" cells use only the centered stencil for every gated
+// scheme. The extra ring of wide padding does not widen the closures.
+static unsigned int K_BDRY = DENDRO_NATIVE_PAD_WIDTH(ELEORDER);
 
 // 3D test function:  u(x,y,z) = sin(2*pi*x) sin(2*pi*y) sin(2*pi*z)
 //   du/dx     =  2*pi cos(2*pi*x) sin(2*pi*y) sin(2*pi*z)
@@ -540,12 +546,12 @@ static void print_mixed_row(const MixedResult &r) {
               << "\n";
 }
 
-// Baseline interior orders, measured on this harness (eleorder 6, pw 3) rather
+// Baseline interior orders, measured on this harness (eleorder 6) rather
 // than taken from the scheme names. The name digit corroborates all of these,
-// except that pw 3 cannot resolve an 8th-order stencil -- E8Matrix and BYUP8 are
-// therefore left out -- and the parameterized BYU_A6/BYU_C6/KIM4xx families need
-// coefficients supplied via coeffs_for(); BYU_A6_1ST and BYU_C6_2nd are gated
-// only where the measured order clears 5.0.
+// except that the stock pw 3 cannot resolve an 8th-order stencil -- E8Matrix
+// and BYUP8 are therefore left out -- and the parameterized BYU_A6/BYU_C6/KIM4xx
+// families need coefficients supplied via coeffs_for(); BYU_A6_1ST and
+// BYU_C6_2nd are gated only where the measured order clears 5.0.
 struct OrderBaseline {
     const char *name;
     int deriv;
@@ -653,7 +659,7 @@ static const OrderBaseline kBaseline[] = {
     {"BYU_A6_1ST_R080_OP14", 1, 5.0}, {"BYU_A6_1ST_R080_OP9", 1, 5.0},
 };
 
-// E8 family at eleorder 8 and 10: 8th-order interior, 6th-order closure rows.
+// E8 family at pw 4 and 5: 8th-order interior, 6th-order closure rows.
 static const OrderBaseline kBaselineO8[] = {
     {"E8", 1, 7.5, 5.0},       {"E8Simd", 1, 7.5, 5.0},
     {"E8Matrix", 1, 7.5, 5.0}, {"E8", 2, 7.5, 5.0},
@@ -867,9 +873,10 @@ int main(int argc, char **argv) {
 
     g_baseline = kBaselineO8;
     N_SWEEP    = {25, 33, 41, 49, 57};
-    for (unsigned int eo : {8u, 10u}) {
-        ELEORDER = eo;
-        PW       = eo / 2;
+    // the stencil kernels cover pw 4 and 5; eleorder follows from the padding
+    for (unsigned int pw : {4u, 5u}) {
+        ELEORDER = 2 * (pw - DENDRO_WIDE_PADDING_EXTRA);
+        PW       = pw;
         K_BDRY   = PW;
         std::cout << "\n" << std::string(75, '=') << "\n"
                   << "E8 family at eleorder " << ELEORDER << ", pw " << PW

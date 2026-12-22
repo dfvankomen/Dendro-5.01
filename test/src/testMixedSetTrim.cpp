@@ -15,13 +15,14 @@
 using namespace dendroderivs;
 
 int main() {
-    const unsigned int eo = 6, pw = 3, H = 3;
+    const unsigned int eo = 6, pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), H = 3;
     const double dx = 0.05, dy = 0.07, dz = 0.11;
     unsigned long checked = 0, bad = 0;
     std::mt19937_64 rng(12345);
     std::uniform_real_distribution<double> dist(-1.0, 1.0);
     for (const std::string eng : {"E6Simd", "E6"}) {
-        for (unsigned int n : {13u, 19u, 25u, 31u, 15u, 37u}) {
+        for (unsigned int na : {7u, 13u, 19u, 25u, 9u, 31u}) {
+            const unsigned int n = na + 2 * pw;
             const size_t tot = (size_t)n * n * n;
             const unsigned int sz[3] = {n, n, n};
             DendroDerivatives d(eng, eng, eo);
