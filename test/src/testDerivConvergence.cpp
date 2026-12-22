@@ -249,6 +249,9 @@ static const std::vector<double> &coeffs_for(const std::string &name,
     // R2 variants: zero perturbation is the base scheme
     static const std::vector<double> ZERO_THREE = {0.0, 0.0, 0.0};
     if (name == "BYUT6R2" || name == "BYUP6R2") return ZERO_THREE;
+    // empty: every free parameter is zero, the shipped scheme
+    static const std::vector<double> SHIPPED = {};
+    if (name == "BYUP8") return SHIPPED;
     return PLACEHOLDER;
 }
 
