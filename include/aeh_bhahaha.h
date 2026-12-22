@@ -149,6 +149,8 @@ class AEH_BHaHAHA {
     std::vector<double> t_m1_, t_m2_, t_m3_;
     std::vector<double> r_min_m1_, r_min_m2_, r_min_m3_;
     std::vector<double> r_max_m1_, r_max_m2_, r_max_m3_;
+    // of the last accepted find; 0 = none yet
+    std::vector<double> area_m1_;
     std::vector<double> prev_horizon_m1_, prev_horizon_m2_, prev_horizon_m3_;
     std::vector<int> bah_horizon_active_;
 
@@ -198,6 +200,39 @@ class AEH_BHaHAHA {
     std::vector<bool> failed_last_find_;
     std::vector<int> failed_last_find_int_;
 
+    // the next guess is then the last center and shape, not a polynomial
+    void forget_older_finds_(const int which_horizon) {
+        t_m2_[which_horizon] = t_m3_[which_horizon] = -1.0;
+    }
+
+    // could the finder have written this? Unset times are -1. r_min may be 0:
+    // it is not kept in step when a remesh changes the owning rank
+    bool last_find_is_sane_(const unsigned int h) const {
+        for (const auto* v : {&x_center_m1_, &y_center_m1_, &z_center_m1_,
+                              &t_m1_, &r_min_m1_, &r_max_m1_, &area_m1_})
+            if (!std::isfinite((*v)[h])) return false;
+
+        const Point &lo = domain_limits_[0], &hi = domain_limits_[1];
+        const bool inside =
+            x_center_m1_[h] >= lo.x() && x_center_m1_[h] <= hi.x() &&
+            y_center_m1_[h] >= lo.y() && y_center_m1_[h] <= hi.y() &&
+            z_center_m1_[h] >= lo.z() && z_center_m1_[h] <= hi.z();
+        const bool radii =
+            t_m1_[h] < 0.0 || (r_min_m1_[h] >= 0.0 && r_max_m1_[h] > 0.0 &&
+                               r_max_m1_[h] >= r_min_m1_[h]);
+        return inside && radii && area_m1_[h] >= 0.0;
+    }
+
+    bool older_finds_are_sane_(const unsigned int h) const {
+        for (const auto* v :
+             {&x_center_m2_, &y_center_m2_, &z_center_m2_, &x_center_m3_,
+              &y_center_m3_, &z_center_m3_, &t_m2_, &t_m3_, &r_min_m2_,
+              &r_min_m3_, &r_max_m2_, &r_max_m3_})
+            if (!std::isfinite((*v)[h])) return false;
+        return (t_m2_[h] < 0.0 || t_m2_[h] < t_m1_[h]) &&
+               (t_m3_[h] < 0.0 || (t_m2_[h] >= 0.0 && t_m3_[h] < t_m2_[h]));
+    }
+
    public:
     // rank 3 is only a valid root once there are more than 3 ranks
     static unsigned int checkpoint_root_rank(const unsigned int npesActive) {
@@ -215,6 +250,15 @@ class AEH_BHaHAHA {
             r_max = max_search_radius;
         }
         return bad;
+    }
+
+    // a wrong surface can converge. Real finds change the irreducible mass far
+    // less than this, wrong surfaces more. last_area 0 = nothing to compare
+    // with
+    static bool mass_jumped(const double last_area, const double area) {
+        constexpr double max_jump = 1.0e-3;  // relative
+        return last_area > 0.0 &&
+               !(std::fabs(std::sqrt(area / last_area) - 1.0) <= max_jump);
     }
 
     // add more input types for data...
@@ -340,6 +384,7 @@ class AEH_BHaHAHA {
         r_max_m1_             = std::vector<double>(num_horizons_, 0.0);
         r_max_m2_             = std::vector<double>(num_horizons_, 0.0);
         r_max_m3_             = std::vector<double>(num_horizons_, 0.0);
+        area_m1_              = std::vector<double>(num_horizons_, 0.0);
         t_m1_                 = std::vector<double>(num_horizons_, 0.0);
         t_m2_                 = std::vector<double>(num_horizons_, 0.0);
         t_m3_                 = std::vector<double>(num_horizons_, 0.0);

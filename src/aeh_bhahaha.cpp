@@ -45,6 +45,7 @@ void AEH_BHaHAHA::reseed_common_horizon_geometric_() {
     r_max_m2_[common_horizon]    = 0.0;
     r_min_m3_[common_horizon]    = 0.0;
     r_max_m3_[common_horizon]    = 0.0;
+    area_m1_[common_horizon]     = 0.0;
 
     const size_t horizon_data_size =
         static_cast<size_t>(max_ntheta_ * max_nphi_);
@@ -124,6 +125,7 @@ void AEH_BHaHAHA::find_horizons(
     // times
     // -- if horizon was never found, force a full-sphere guess
     // -- guesses restrict the volume searched for horizon
+    std::vector<bool> history_broken(failed_last_find_);
     for (int which_horizon = 0; which_horizon < num_horizons_;
          which_horizon++) {
         bhahaha_params_and_data_struct* bah_params_and_data =
@@ -159,14 +161,23 @@ void AEH_BHaHAHA::find_horizons(
         bah_xyz_center_r_minmax(bah_params_and_data, &x_center, &y_center,
                                 &z_center, &r_min, &r_max);
 
+        const bool has_puncture =
+            is_bbh_ && which_horizon < common_horizon &&
+            which_horizon < (int)tracked_location_data.size();
+
         // extrapolation can shoot off into nonsense during the plunge
         // (closely-spaced finds + long extrapolation = polynomial blowup).
         // if the new guess is non-finite or way off from the last known
         // good center, fall back to that center.
         bool clamped = false;
         {
-            constexpr double k_clamp = 5.0;
-            const double r_search    = bah_max_search_radius_[which_horizon];
+            // in horizon radii; a tracked puncture is a safe fallback, the
+            // last center of a fast horizon is not
+            const double k_clamp = has_puncture ? 1.0 : 5.0;
+            const double r_horizon =
+                r_max_m1_[which_horizon] > 0.0
+                    ? r_max_m1_[which_horizon]
+                    : bah_max_search_radius_[which_horizon];
             const double dx          = x_center - x_center_m1_[which_horizon];
             const double dy          = y_center - y_center_m1_[which_horizon];
             const double dz          = z_center - z_center_m1_[which_horizon];
@@ -175,9 +186,11 @@ void AEH_BHaHAHA::find_horizons(
                                        !std::isfinite(y_center) ||
                                        !std::isfinite(z_center);
             const bool too_far =
-                (t_m1_[which_horizon] >= 0.0) && (drift > k_clamp * r_search);
+                (t_m1_[which_horizon] >= 0.0) && (drift > k_clamp * r_horizon);
             if (nonfinite || too_far) {
-                if (bah_verbosity_level_ > 0 && rankActive == 0) {
+                // only the owning rank's guess is kept
+                if (bah_verbosity_level_ > 0 &&
+                    rankActive == which_horizon % npesActive) {
                     std::cout
                         << GRN
                         << "[BAH]: extrapolation clamp h=" << which_horizon
@@ -193,13 +206,26 @@ void AEH_BHaHAHA::find_horizons(
                 y_center = y_center_m1_[which_horizon];
                 z_center = z_center_m1_[which_horizon];
                 clamped  = true;
+
+                // the radii and the shape come from the same polynomial
+                forget_older_finds_(which_horizon);
+                bah_params_and_data->t_m2     = -1.0;
+                bah_params_and_data->t_m3     = -1.0;
+                history_broken[which_horizon] = true;
             }
         }
 
-        // a failing or clamped inspiral horizon follows its tracked puncture
-        if (is_bbh_ && which_horizon < common_horizon &&
-            which_horizon < (int)tracked_location_data.size() &&
-            (failed_last_find_[which_horizon] || clamped)) {
+        // one find gives no velocity, and a fast horizon leaves the thin
+        // shell searched around its last center
+        const bool one_find =
+            bah_params_and_data->t_m1 >= 0.0 && bah_params_and_data->t_m2 < 0.0;
+        if (one_find)
+            bah_params_and_data->use_fixed_radius_guess_on_full_sphere = 1;
+
+        // without a trusted extrapolation an inspiral horizon is searched for
+        // at its tracked puncture
+        if (has_puncture &&
+            (failed_last_find_[which_horizon] || clamped || one_find)) {
             const Point& p = tracked_location_data[which_horizon];
             if (bah_verbosity_level_ > 0 &&
                 rankActive == which_horizon % npesActive) {
@@ -278,6 +304,7 @@ void AEH_BHaHAHA::find_horizons(
                 // common horizon search
 
                 r_max_m1_[which_horizon]                                  = 0.0;
+                area_m1_[which_horizon]                                   = 0.0;
                 t_m1_[which_horizon]                                      = 0.0;
                 r_max_guess_[which_horizon]                               = 0.0;
                 r_min_guess_[which_horizon]                               = 0.0;
@@ -615,8 +642,19 @@ void AEH_BHaHAHA::find_horizons(
             const int bah_return_code = bah_find_horizon(
                 &bha_param_data_[which_horizon], &bhahaha_diags);
 
+            // only where a refused horizon can be searched for at its
+            // puncture; others may really grow. After a failure or a clamp any
+            // area is accepted, so a real jump costs one find
+            const bool check_area =
+                !history_broken[which_horizon] && is_bbh_ &&
+                which_horizon < common_horizon &&
+                which_horizon < (int)tracked_location_data.size();
+            const bool wrong_surface =
+                bah_return_code == BHAHAHA_SUCCESS && check_area &&
+                mass_jumped(area_m1_[which_horizon], bhahaha_diags.area);
+
             // if found successfully, we update the "persistent" storage
-            if (bah_return_code == BHAHAHA_SUCCESS) {
+            if (bah_return_code == BHAHAHA_SUCCESS && !wrong_surface) {
                 // global centroid from the origin the metric was sampled around
                 bha_param_data_[which_horizon].x_center_m1 =
                     x_guess_[which_horizon] +
@@ -631,6 +669,10 @@ void AEH_BHaHAHA::find_horizons(
                 // update storage
                 transfer_to_persistent_from_bhahaha(
                     &bha_param_data_[which_horizon]);
+
+                area_m1_[which_horizon] = bhahaha_diags.area;
+                if (history_broken[which_horizon])
+                    forget_older_finds_(which_horizon);
 
                 // output horizon diagnostics to file; 0 means disabled
                 if (file_output_freq_ > 0 &&
@@ -647,12 +689,19 @@ void AEH_BHaHAHA::find_horizons(
                 failed_last_find_[which_horizon]     = false;
                 failed_last_find_int_[which_horizon] = 0;
             } else {
-                std::cerr << "ERROR[HORIZON]: Failure to find horizon "
-                          << which_horizon << " with error code "
-                          << bah_return_code << ": "
-                          << bah_error_message(
-                                 (bhahaha_error_codes)bah_return_code)
-                          << std::endl;
+                if (wrong_surface) {
+                    std::cerr << "ERROR[HORIZON]: Rejected horizon "
+                              << which_horizon << ": its area "
+                              << bhahaha_diags.area << " jumped from "
+                              << area_m1_[which_horizon] << std::endl;
+                } else {
+                    std::cerr << "ERROR[HORIZON]: Failure to find horizon "
+                              << which_horizon << " with error code "
+                              << bah_return_code << ": "
+                              << bah_error_message(
+                                     (bhahaha_error_codes)bah_return_code)
+                              << std::endl;
+                }
 
                 // update failure flags
                 failed_last_find_[which_horizon]     = true;
@@ -741,6 +790,8 @@ void AEH_BHaHAHA::bah_sum_shared_arrays(const ot::Mesh* mesh) {
                                   r_max_guess_.begin(), r_max_guess_.end());
     combined_double_buffer.insert(combined_double_buffer.end(),
                                   r_min_guess_.begin(), r_min_guess_.end());
+    combined_double_buffer.insert(combined_double_buffer.end(),
+                                  area_m1_.begin(), area_m1_.end());
 
     // make sure the prev_horizon arrays are added to the buffer
     combined_double_buffer.insert(combined_double_buffer.end(),
@@ -778,8 +829,10 @@ void AEH_BHaHAHA::bah_sum_shared_arrays(const ot::Mesh* mesh) {
     std::copy(it, it + r_max_guess_.size(), r_max_guess_.begin());
     it += r_max_guess_.size();
     std::copy(it, it + r_min_guess_.size(), r_min_guess_.begin());
-    // and unpack the prev_horizon stuff
     it += r_min_guess_.size();
+    std::copy(it, it + area_m1_.size(), area_m1_.begin());
+    // and unpack the prev_horizon stuff
+    it += area_m1_.size();
     std::copy(it, it + prev_horizon_m1_.size(), prev_horizon_m1_.begin());
     it += prev_horizon_m1_.size();
     std::copy(it, it + prev_horizon_m2_.size(), prev_horizon_m2_.begin());
@@ -1015,7 +1068,7 @@ void AEH_BHaHAHA::synchronize_to_root(const ot::Mesh* mesh,
     unsigned int globalRank    = mesh->getMPIRankGlobal();
 
     // in-memory gather width only; the on-disk checkpoint keys are unchanged
-    constexpr int num_standard = 21;
+    constexpr int num_standard = 22;
 
     const size_t data_to_send_per_horizon =
         1 + num_standard + 3 * max_nphi_ * max_ntheta_;
@@ -1072,6 +1125,7 @@ void AEH_BHaHAHA::synchronize_to_root(const ot::Mesh* mesh,
         // the collecting rank solves no horizon, so its own copy is stale
         sendBuffer[curr_offset++] =
             bah_use_fixed_radius_guess_on_full_sphere_[which_horizon];
+        sendBuffer[curr_offset++]       = area_m1_[which_horizon];
 
         // make sure curr_offset is updated
         // curr_offset += num_standard;
@@ -1147,6 +1201,7 @@ void AEH_BHaHAHA::synchronize_to_root(const ot::Mesh* mesh,
                 failed_last_find_[which_horizon] ? 1 : 0;
             bah_use_fixed_radius_guess_on_full_sphere_[which_horizon] =
                 static_cast<int>(recv_buffer[read_offset + 20]);
+            area_m1_[which_horizon] = recv_buffer[read_offset + 21];
 
             // make sure curr_offset is updated
             read_offset += num_standard;
@@ -1224,6 +1279,7 @@ int AEH_BHaHAHA::create_checkpoint(const ot::Mesh* mesh,
         checkPoint["PREV_HORIZON_M1"]  = b91_encode(prev_horizon_m1_);
         checkPoint["PREV_HORIZON_M2"]  = b91_encode(prev_horizon_m2_);
         checkPoint["PREV_HORIZON_M3"]  = b91_encode(prev_horizon_m3_);
+        checkPoint["AREA_M1"]          = b91_encode(area_m1_);
         checkPoint["HORIZON_ACTIVE"]   = bah_horizon_active_;
         checkPoint["FAILED_LAST_FIND"] = failed_last_find_;
         checkPoint["USE_FIXED_RADIUS_GUESS"] =
@@ -1273,6 +1329,10 @@ void AEH_BHaHAHA::restore_checkpoint(const ot::Mesh* mesh,
     }
 
     infile >> checkPoint;
+
+    // the start-up centers replace any the checks below refuse
+    const auto x_start = x_center_m1_, y_start = y_center_m1_,
+               z_start           = z_center_m1_;
 
     // read in the strings
     std::string temp             = checkPoint["X_CENTER_M1"].get<std::string>();
@@ -1371,6 +1431,33 @@ void AEH_BHaHAHA::restore_checkpoint(const ot::Mesh* mesh,
             checkPoint["USE_FIXED_RADIUS_GUESS"];
         restore_vector(bah_use_fixed_radius_guess_on_full_sphere_,
                        temp_fixed_guess, num_horizons_);
+    }
+
+    // absent in older checkpoints; zero accepts the next find as it is
+    if (checkPoint.contains("AREA_M1")) {
+        temp_vec = b91_decode<double>(checkPoint["AREA_M1"].get<std::string>());
+        restore_vector(area_m1_, temp_vec, num_horizons_);
+    } else {
+        std::fill(area_m1_.begin(), area_m1_.end(), 0.0);
+    }
+
+    for (unsigned int h = 0; h < num_horizons_; ++h) {
+        if (!older_finds_are_sane_(h)) forget_older_finds_(h);
+        if (last_find_is_sane_(h)) continue;
+        if (!rankActive)
+            std::cout << YLW << "[BAH]: restored find of horizon " << h
+                      << " is not usable; starting it afresh" << NRM
+                      << std::endl;
+        x_center_m1_[h] = x_start[h];
+        y_center_m1_[h] = y_start[h];
+        z_center_m1_[h] = z_start[h];
+        r_min_m1_[h] = r_max_m1_[h] = area_m1_[h] = 0.0;
+        t_m1_[h]                                  = -1.0;
+        forget_older_finds_(h);
+        bah_use_fixed_radius_guess_on_full_sphere_[h] = 1;
+        // a failed inspiral horizon is searched for at its puncture
+        failed_last_find_[h]                          = true;
+        failed_last_find_int_[h]                      = 1;
     }
 
     // unpack back into the bah struct to ensure we're all on the same page
