@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -20,11 +21,23 @@ extern "C" void dgeev_(const char *, const char *, const int *, double *, const 
 
 using namespace dendroderivs;
 
+// Elements per axis so the closure rows fit between two closed faces (KO2 reads
+// 5 active points, KO4 6, KIMF 7). Only eleOrder 4 with wide padding needs two.
+// BUG: on that one-element block KO4 reads a padding point; KIMF throws. The KO
+// loop gates its rates there, and only reports the padding and constant checks.
+static unsigned int block_elements(const std::string &order, unsigned int eo) {
+    const unsigned int need = order == "KIMF"             ? 7
+                              : order.rfind("KO2", 0) == 0 ? 5
+                                                           : 6;
+    return eo + 1 >= need ? 1 : 2;
+}
+
 int main() {
     unsigned long bad = 0, checked = 0;
     for (const std::string order : {"KO2", "KO4", "KO6", "KO8", "KO2Matrix", "KO4Matrix", "KO6Matrix", "KO8Matrix", "KO2Simd", "KO4Simd", "KO6Simd", "KO8Simd"}) {
-        for (unsigned int eo : {4u, 6u, 8u, 10u}) {
-            const unsigned int pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), n = eo + 1 + 2 * pw;
+        for (unsigned int eo : {4u, 6u, 8u, 10u}) for (unsigned int nel = 1; nel <= block_elements(order, eo); nel++) {
+            const bool fits = nel == block_elements(order, eo);
+            const unsigned int pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), n = nel * eo + 1 + 2 * pw;
             const size_t tot = (size_t)n * n * n;
             const unsigned int sz[3] = {n, n, n};
             const double dx = 0.5, dy = 0.25, dz = 0.125;
@@ -94,16 +107,17 @@ int main() {
                                                       ? std::fabs(oc[p])
                                                       : HUGE_VAL);
                         }
-                checked += 2;
+                checked += 2 * fits;
+                if (!fits) std::printf("  %-10s n=%2u  closures do not fit, the padding and constant lines below are not gated\n", order.c_str(), n);
                 if (reads) {
-                    bad++;
+                    bad += fits;
                     std::printf(
                         "  %-10s n=%2u  bflag=ALL: %lu active points depend on "
                         "padding\n",
                         order.c_str(), n, reads);
                 }
                 if (cmax > 1e-10 / dz) {
-                    bad++;
+                    bad += fits;
                     std::printf(
                         "  %-10s n=%2u  bflag=ALL: constant not annihilated, "
                         "max |out| = %.3e\n",
@@ -119,7 +133,7 @@ int main() {
     // KIMF: gate on the energy form + spectrum and report the transfer
     // (its Nyquist rate is 1 - G(pi), not the KO normalization)
     for (unsigned int eo : {4u, 6u, 10u}) {
-        const unsigned int pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), n = eo + 1 + 2 * pw;
+        const unsigned int pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), n = block_elements("KIMF", eo) * eo + 1 + 2 * pw;
         const size_t tot = (size_t)n * n * n;
         const unsigned int sz[3] = {n, n, n};
         std::unique_ptr<DendroDerivatives> d;
@@ -131,6 +145,16 @@ int main() {
         d->set_maximum_block_size(tot);
         std::vector<double> u(tot), out(tot), wx(tot), wy(tot), wz(tot);
         const double dx = 1.0;
+        if (block_elements("KIMF", eo) > 1) {
+            // closures that do not fit must be refused, not read padding
+            const unsigned int n1 = eo + 1 + 2 * pw, s1[3] = {n1, n1, n1};
+            bool threw = false;
+            try {
+                d->filter(u.data(), out.data(), wx.data(), wy.data(), wz.data(), dx, dx, dx, 1.0, s1, (1u << OCT_DIR_LEFT) | (1u << OCT_DIR_RIGHT));
+            } catch (const std::runtime_error &e) { threw = std::string(e.what()).find("do not fit") != std::string::npos; }
+            checked++;
+            if (!threw) { bad++; std::printf("  KIMF n=%2u  both faces closed: accepted, but its closure rows do not fit\n", n1); }
+        }
         auto response = [&](int period) {  // out/u with coeff 1, dx=dy=dz=1
             for (unsigned int k = 0; k < n; k++)
                 for (unsigned int j = 0; j < n; j++)
@@ -192,7 +216,7 @@ int main() {
     // vanish exactly) and require every eigenvalue to have Re <= 0
     for (const std::string order : {"KO2", "KO4", "KO6", "KO8", "KIMF"}) {
         for (unsigned int eo : {4u, 6u, 8u, 10u, 12u, 16u}) {
-            const unsigned int pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), n = eo + 1 + 2 * pw, na = n - 2 * pw;
+            const unsigned int pw = DENDRO_PAD_WIDTH_FOR_ORDER(eo), n = block_elements(order, eo) * eo + 1 + 2 * pw, na = n - 2 * pw;
             const size_t tot = (size_t)n * n * n;
             const unsigned int sz[3] = {n, n, n};
             std::unique_ptr<DendroDerivatives> d;

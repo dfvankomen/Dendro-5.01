@@ -9,7 +9,8 @@
  * Added on top of those:
  *   - 2:1 balance across every face neighbour, which the unzip padding logic
  *     assumes and nothing verifies.
- *   - block geometry: padding width is eleOrder/2 and the allocation is
+ *   - block geometry: padding width is DENDRO_PAD_WIDTH_FOR_ORDER(eleOrder)
+ *     (eleOrder/2, one more under DENDRO_WIDE_PADDING) and the allocation is
  *     eleOrder * nEle + 1 + 2 * PW, the identity the scatter index arithmetic
  *     is derived from.
  *
@@ -68,7 +69,7 @@ int check_block_geometry(const ot::Mesh* mesh, unsigned int eOrder, int rank) {
     for (size_t b = 0; b < blks.size(); b++) {
         const unsigned int PW   = blks[b].get1DPadWidth();
         const unsigned int nEle = blks[b].getElemSz1D();
-        if (PW != (eOrder >> 1u)) bad++;
+        if (PW != DENDRO_PAD_WIDTH_FOR_ORDER(eOrder)) bad++;
         if (blks[b].getAllocationSzX() != eOrder * nEle + 1 + 2 * PW) bad++;
         if (blks[b].getAllocationSzX() != blks[b].getAllocationSzY() ||
             blks[b].getAllocationSzX() != blks[b].getAllocationSzZ())
