@@ -398,6 +398,50 @@ inline void sommerfeld_rhs(double* f_rhs, const double* f, const double* dxf,
     }
 }
 
+/**
+ * Sommerfeld for u_tt = K_ij d_i d_j u with constant K: sommerfeld_rhs with
+ * r = sqrt(x . K^-1 x), the radius in which the wavefronts are spheres. Exact for
+ * F(t - r) / r (falloff 1), up to the discrete gradient. kinv = K^-1 as xx, xy,
+ * xz, yy, yz, zz; it must be positive definite.
+ */
+inline void sommerfeld_metric_rhs(
+    double* f_rhs, const double* f, const double* dxf, const double* dyf,
+    const double* dzf, const double* pmin, const double* pmax,
+    const double f_falloff, const double f_asymptotic, const double kinv[6],
+    const unsigned int* sz, const unsigned int bflag, const unsigned int pw) {
+    if (bflag == 0) return;
+    const double hx = (pmax[0] - pmin[0]) / (sz[0] - 1);
+    const double hy = (pmax[1] - pmin[1]) / (sz[1] - 1);
+    const double hz = (pmax[2] - pmin[2]) / (sz[2] - 1);
+    // the same padding-width layers as sommerfeld_rhs
+    auto in_slab    = [&](unsigned int i, unsigned int n, unsigned int lo,
+                       unsigned int hi) {
+        return ((bflag & (1u << lo)) && i < 2 * pw) ||
+               ((bflag & (1u << hi)) && i >= n - 2 * pw);
+    };
+
+    for (unsigned int k = pw; k < sz[2] - pw; k++) {
+        const bool zs  = in_slab(k, sz[2], OCT_DIR_BACK, OCT_DIR_FRONT);
+        const double z = pmin[2] + k * hz;
+        for (unsigned int j = pw; j < sz[1] - pw; j++) {
+            const bool ys  = zs || in_slab(j, sz[1], OCT_DIR_DOWN, OCT_DIR_UP);
+            const double y = pmin[1] + j * hy;
+            for (unsigned int i = pw; i < sz[0] - pw; i++) {
+                if (!(ys || in_slab(i, sz[0], OCT_DIR_LEFT, OCT_DIR_RIGHT)))
+                    continue;
+                const double x        = pmin[0] + i * hx;
+                const unsigned int pp = i + sz[0] * (j + sz[1] * k);
+                const double r        = sqrt(
+                    kinv[0] * x * x + kinv[3] * y * y + kinv[5] * z * z +
+                    2.0 * (kinv[1] * x * y + kinv[2] * x * z + kinv[4] * y * z));
+                f_rhs[pp] = -(x * dxf[pp] + y * dyf[pp] + z * dzf[pp] +
+                              f_falloff * (f[pp] - f_asymptotic)) /
+                            r;
+            }
+        }
+    }
+}
+
 /** A domain face node of a zipped vector, from face_nodes(). */
 struct FaceNode {
     unsigned int node;   /**< CG index into a zipped vector */
