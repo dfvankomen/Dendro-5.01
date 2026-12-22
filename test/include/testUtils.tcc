@@ -610,49 +610,48 @@ template <typename T>
 bool isComplete(const std::vector<T>& nodes, MPI_Comm comm) {
     DendroIntL vol = 0;
 
-    int rank, npes;
+    int rank;
     MPI_Comm_rank(comm, &rank);
-    MPI_Comm_size(comm, &npes);
 
     int maxDepth   = 0;
     int maxDepth_g = 0;
+    bool nested    = false;  // every rank must still reach the reductions
     if (nodes.size() != 0) {
-        maxDepth = nodes[0].getMaxDepth();
-        int dim  = nodes[0].getDim();
+        maxDepth       = nodes[0].getMaxDepth();
 
-        vol      = 0;
-        int len  = 0;
+        DendroIntL len = 0;
 
-        for (int i = 0; i < nodes.size(); i++) {
-            len = 1u << (maxDepth - nodes[i].getLevel());
+        for (size_t i = 0; i < nodes.size(); i++) {
+            len = (DendroIntL)1 << (maxDepth - nodes[i].getLevel());
             if (i < (nodes.size() - 1) && (nodes[i].isAncestor(nodes[i + 1]))) {
                 std::cout << "Rank:" << rank << " contains duplicate nodes."
                           << std::endl;
-                return false;
+                nested = true;
+                break;
             }
             vol += len * len * len;
         }
-    } else {
-        vol = 0;
     }
 
     DendroIntL g_vol = 0;
-    par::Mpi_Reduce(&vol, &g_vol, 1, MPI_SUM, 0, comm);
-    par::Mpi_Reduce(&maxDepth, &maxDepth_g, 1, MPI_MAX, 0, comm);
+    bool nested_g    = false;
+    par::Mpi_Allreduce(&vol, &g_vol, 1, MPI_SUM, comm);
+    par::Mpi_Allreduce(&maxDepth, &maxDepth_g, 1, MPI_MAX, comm);
+    par::Mpi_Allreduce<bool>(&nested, &nested_g, 1,
+                             par::Mpi_datatype<bool>::LOR(), comm);
 
+    const DendroIntL max_len  = (DendroIntL)1 << maxDepth_g;
+    const DendroIntL full_vol = max_len * max_len * max_len;
     if (!rank) {
         std::cout << "MaxDepth of the Octree:" << maxDepth_g << std::endl;
-        assert(maxDepth_g != 0);
-        long long int max_len = 1u << maxDepth_g;
-        if (g_vol == (max_len * max_len * max_len)) {
-            return true;
-        } else {
-            std::cout << "Volume of the Complete Octree:"
-                      << (max_len * max_len * max_len) << std::endl;
+        if (g_vol != full_vol) {
+            std::cout << "Volume of the Complete Octree:" << full_vol
+                      << std::endl;
             std::cout << "Computed octree volume:" << g_vol << std::endl;
-            return false;
         }
     }
+    // maxDepth_g is 0 when no rank holds an octant
+    return !nested_g && maxDepth_g != 0 && g_vol == full_vol;
 }
 
 }  // namespace test

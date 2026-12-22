@@ -804,11 +804,12 @@ if(BUILD_DENDRO_EXAMPLES)
                          PROPERTIES TIMEOUT 600 WILL_FAIL TRUE)
   endforeach()
   dendro_add_example(testStabilityEvolution test/src/testStabilityEvolution.cpp)
-  # Smoke test: reports a checksum but does not assert on it. The TIMEOUT is the
-  # point -- a broken eO=8 interpolation shows up as runaway refinement, not a
-  # bad exit code.
+  # Mesh::unzip against the reference unzip, bitwise, over 5 fed-back steps
   add_test(NAME testStabilityEvolution_eO8
-           COMMAND testStabilityEvolution 8 1e-4 0.1 8 5 24 1e-6)
+           COMMAND ${CMAKE_COMMAND}
+                   "-DCMD=$<TARGET_FILE:testStabilityEvolution>;8;1e-4;0.1;8;5;24;1e-6"
+                   "-DEXPECT=testStabilityEvolution: 0 value"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
   set_tests_properties(testStabilityEvolution_eO8 PROPERTIES TIMEOUT 300)
   dendro_add_example(testIsReMeshUnzip test/src/testIsReMeshUnzip.cpp)
   dendro_add_example(testInterpFaceClamp test/src/testInterpFaceClamp.cpp)
@@ -951,6 +952,49 @@ if(BUILD_DENDRO_EXAMPLES)
   dendro_add_deriv_test(testCloneNewSize test/src/testCloneNewSize.cpp)
   dendro_add_deriv_test(testTimeIntegratorOrder test/src/testTimeIntegratorOrder.cpp)
   dendro_add_deriv_test(testMeshTimeIntegrator test/src/testMeshTimeIntegrator.cpp)
+
+  # dendro_add_checked_test(<name> <ranks, 0 = no mpiexec> <regex> <target> [args])
+  function(dendro_add_checked_test NAME NP EXPECT TARGET)
+    set(CMD $<TARGET_FILE:${TARGET}>)
+    if(NP GREATER 0)
+      set(CMD "${MPIEXEC_EXECUTABLE};${MPIEXEC_NUMPROC_FLAG};${NP};${MPIEXEC_PREFLAGS};${CMD};${MPIEXEC_POSTFLAGS}")
+    endif()
+    add_test(NAME ${NAME}
+             COMMAND ${CMAKE_COMMAND} "-DCMD=${CMD};${ARGN}" "-DEXPECT=${EXPECT}"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
+    set_tests_properties(${NAME} PROPERTIES TIMEOUT 300)
+  endfunction()
+
+  dendro_add_checked_test(testTimeIntegratorOrder 0 "ALL CHECKS PASS"
+                          testTimeIntegratorOrder)
+  dendro_add_checked_test(testMeshTimeIntegrator 0 "ALL CHECKS PASS"
+                          testMeshTimeIntegrator 4 6 both)
+  foreach(NP 1 2 4)
+    dendro_add_checked_test(testInterpFaceClamp_${NP}rank ${NP} "PASS"
+                            testInterpFaceClamp)
+  endforeach()
+  dendro_add_checked_test(testAehBhahahaGuards_3rank 3
+                          "testAehBhahahaGuards: PASS" testAehBhahahaGuards)
+  # treesort options: 1 remove duplicates, 2 construct, 6 construct + balance
+  foreach(OPT 1 2 6)
+    foreach(NP 1 4)
+      dendro_add_checked_test(testOctUtils_opt${OPT}_${NP}rank ${NP}
+                              "testOctUtils options ${OPT}: 0 check"
+                              testOctUtils 600 3 8 1e-5 0 ${OPT})
+    endforeach()
+  endforeach()
+  dendro_add_checked_test(run_all_tests_4rank 4 "run_all_tests: 0 validator"
+                          run_all_tests 8 1e-5 0.1 6)
+  # crash checks only: these two print results but exit 0 whatever they find
+  dendro_add_checked_test(meshE2NCheck_4rank 4 "." meshE2NCheck testing 100 3 8
+                          1e-5 0 1 2)
+  dendro_add_checked_test(testInterp_1rank 1 "." testInterp 8 1e-5 1e-5 6 0)
+  # Poisson solves with an analytic solution (FEM_CG path)
+  dendro_add_checked_test(heatEq_4rank 4 "heatEq: CG converged.*: PASS"
+                          heatEq 8 1e-5 1e-5 6)
+  # the iteration limit of 250 also catches a slowdown
+  dendro_add_checked_test(laplaceEq_4rank 4 "laplaceEq: CG converged.*: PASS"
+                          laplaceEq 8 1e-5 1e-5 6 250)
 
   if(WITH_CUDA)
     # cuda GPU tests

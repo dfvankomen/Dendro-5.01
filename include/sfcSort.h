@@ -572,6 +572,11 @@ void SFC_treeSort(T* pNodes, DendroIntL n, std::vector<T>& pOutSorted,
                     }
                 }
             }
+        } else {
+            // the recursion stops here: this octant is a leaf, however many
+            // points it holds
+            if (options & TS_CONSTRUCT_OCTREE) pOutConstruct.push_back(parent);
+            if (options & TS_BALANCE_OCTREE) pOutBalanced.push_back(parent);
         }
     }
 

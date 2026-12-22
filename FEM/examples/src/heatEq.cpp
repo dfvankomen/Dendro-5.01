@@ -150,16 +150,51 @@ int main(int argc, char** argv) {
 
     double tol            = 1e-6;
     unsigned int max_iter = 1000;
-    heatMat.cgSolve(ux, Mfrhs, max_iter, tol, 0);
+    // cgSolve returns 1 on idle ranks, which solve nothing
+    int cgFailed = heatMat.cgSolve(ux, Mfrhs, max_iter, tol, 0);
+    if (!octDA->isActive()) cgFailed = 0;
+
+    // -lap u = f with f = -12 pi^2 sin(2 pi x) sin(2 pi y) sin(2 pi z), 0 on
+    // the boundary: the exact solution is u = f / (12 pi^2)
+    std::function<void(double, double, double, double*)> f_exact =
+        [f_rhs](const double x, const double y, const double z, double* var) {
+            f_rhs(x, y, z, var);
+            var[0] /= (12 * M_PI * M_PI);
+        };
+    std::vector<double> uExact;
+    octDA->createVector(uExact, false, false, 1);
+    octDA->setVectorByFunction(uExact.data(), f_exact, false, false, 1);
+    double err = 0.0, umax = 0.0;
+    if (octDA->isActive())
+        for (unsigned int i = 0; i < octDA->getLocalNodalSz(); i++) {
+            if (!std::isfinite(ux[i])) cgFailed = 1;  // std::max drops NaN
+            err  = std::max(err, std::fabs(ux[i] - uExact[i]));
+            umax = std::max(umax, std::fabs(uExact[i]));
+        }
+    int cgFailed_g = 0;
+    double err_g = 0.0, umax_g = 0.0;
+    MPI_Allreduce(&cgFailed, &cgFailed_g, 1, MPI_INT, MPI_MAX, comm);
+    MPI_Allreduce(&err, &err_g, 1, MPI_DOUBLE, MPI_MAX, comm);
+    MPI_Allreduce(&umax, &umax_g, 1, MPI_DOUBLE, MPI_MAX, comm);
+    octDA->destroyVector(uExact);
+    // relative max-norm error; the mesh resolves f to wavelet_tol, so the
+    // solution error is O(wavelet_tol); 100x leaves room for the CG tolerance
+    const double relErr = err_g / umax_g;
+    const bool ok       = !cgFailed_g && relErr < 100.0 * wavelet_tol;
 
     const char* vNames[] = {"m_uiU", "m_uiFrhs", "m_uiMFrhs"};
     octDA->vecTopvtu(uSolVecPtr, "heatEq", (char**)vNames, false, false, DOF);
     octDA->destroyVector(uSolVec);
 
-    if (!rank) std::cout << " end of heatEq: " << std::endl;
+    if (!rank)
+        std::cout << "heatEq: CG "
+                  << (cgFailed_g ? "did not converge" : "converged")
+                  << ", relative max error " << relErr << " (limit "
+                  << 100.0 * wavelet_tol << "): " << (ok ? "PASS" : "FAIL")
+                  << std::endl;
 
     delete octDA;
 
     MPI_Finalize();
-    return 0;
+    return ok ? 0 : 1;
 }

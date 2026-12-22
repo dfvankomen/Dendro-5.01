@@ -1,21 +1,8 @@
-// Numeric stability test — pseudo-evolution that repeatedly exercises the
-// unzip path so that any accumulated drift in our optimized variants shows
-// up in the final state.
-//
-// At each "timestep":
-//   1. unzip u -> u_unzip
-//   2. Compute a deterministic local update (sum of unzipped values * dt)
-//      applied back to u via a CG-vector update (just a scalar accumulation
-//      into u). This isn't a physical evolution — it's a controlled scalar
-//      mixing that is sensitive to ANY change in the unzipped values.
-//   3. After N steps, print:
-//        - the L1, L2, L_inf norms of u
-//        - a hash-like checksum (sum of u[i]*(i+1)) for bit-level detection
-//
-// Two runs of the bench with the same parameters and the same flag set
-// MUST produce identical printed values. Across different flag sets,
-// agreement to machine epsilon (relative ~1e-13) indicates the
-// optimizations are numerically equivalent.
+// Oracle: n steps of a pseudo-evolution that feeds every unzipped value back
+// into u end bit-identical through Mesh::unzip and unzip_scatter_batch_ref.
+// Catches: Mesh::unzip (the path solvers call) differing from the reference by
+// any bit; testUnzipPlanExact gates unzip_scatter_batch, not unzip itself.
+// Usage: testStabilityEvolution maxDepth wavelet_tol partition_tol eleOrder ...
 
 #include <cmath>
 #include <cstdint>
@@ -160,48 +147,60 @@ int main(int argc, char** argv) {
 
     compute_norms(u, "init");
 
-    // Pseudo-evolution: each "step" does
-    //   1. ghost exchange + unzip
-    //   2. compute a scalar (sum of unzipped values) that depends on every
-    //      output cell — this propagates any difference in the unzipped
-    //      data through to the next u.
-    //   3. nudge u by dt * (local_scalar / cgSz) so it evolves while
-    //      remaining stable.
-    // The mixing is intentionally trivial — the goal is just to make every
-    // single unzip output element ATTRIBUTABLE in the final u state, so a
-    // single-byte change anywhere in the unzip pipeline shows up in the
-    // final norms.
+    // Each step feeds the sum of every unzipped value back into the state, so
+    // one differing bit anywhere in the unzip output changes the final state.
+    auto evolve = [&](double* state, bool reference) {
+        for (unsigned int step = 0; step < n_steps; step++) {
+            // Simulate BSSN's per-RK-substage pattern: n_vars dof=1 unzips.
+            for (unsigned int v = 0; v < n_vars; v++) {
+                mesh->readFromGhostBegin(state, 1);
+                mesh->readFromGhostEnd(state, 1);
+                std::memset(u_unzip, 0, unSz * sizeof(double));
+                if (reference) {
+                    const double* in[1] = {state};
+                    double* out[1]      = {u_unzip};
+                    mesh->unzip_scatter_batch_ref(in, out, 1);
+                } else {
+                    mesh->unzip(state, u_unzip, 1);
+                }
+
+                // Local-only sum over unzipped values (this rank's portion).
+                double local_sum = 0;
+                for (size_t i = 0; i < unSz; i++) local_sum += u_unzip[i];
+
+                // Deterministic small nudge that mixes unzipped state back.
+                const double coef = dt * 1.0e-3 / (double)(cgSz + 1);
+                for (size_t i = 0; i < cgSz; i++) state[i] += coef * local_sum;
+            }
+        }
+    };
+    double* u_ref = mesh->createCGVector<double>(func, 1);
+    std::memcpy(u_ref, u, cgSz * sizeof(double));
     profiler_t t_step;
     t_step.start();
-    for (unsigned int step = 0; step < n_steps; step++) {
-        // Simulate BSSN's per-RK-substage pattern: n_vars dof=1 unzip calls.
-        for (unsigned int v = 0; v < n_vars; v++) {
-            mesh->readFromGhostBegin(u, 1);
-            mesh->readFromGhostEnd(u, 1);
-            std::memset(u_unzip, 0, unSz * sizeof(double));
-            mesh->unzip(u, u_unzip, 1);
-
-            // Local-only sum over unzipped values (this rank's portion).
-            double local_sum = 0;
-            for (size_t i = 0; i < unSz; i++) local_sum += u_unzip[i];
-
-            // Deterministic small nudge to u — multiplies the local sum by
-            // a fixed coefficient to mix unzipped state back into u.
-            const double coef = dt * 1.0e-3 / (double)(cgSz + 1);
-            for (size_t i = 0; i < cgSz; i++) u[i] += coef * local_sum;
-        }
-    }
+    evolve(u, false);
     t_step.stop();
+    evolve(u_ref, true);
 
     if (rank == 0) {
         std::printf("evolved %u steps (%u vars/step) in %.3f sec\n", n_steps,
                     n_vars, t_step.seconds);
     }
     compute_norms(u, "final");
+    compute_norms(u_ref, "final (reference unzip)");
+    long long differ = 0, differ_g = 0;
+    for (size_t i = 0; i < cgSz; i++)
+        if (std::memcmp(&u[i], &u_ref[i], sizeof(double))) differ++;
+    MPI_Allreduce(&differ, &differ_g, 1, MPI_LONG_LONG, MPI_SUM, comm);
+    if (!rank)
+        std::printf("testStabilityEvolution: %lld value(s) differ from the "
+                    "reference unzip: %s\n",
+                    differ_g, differ_g ? "FAIL" : "PASS");
 
+    mesh->destroyVector(u_ref);
     mesh->destroyVector(u);
     mesh->destroyVector(u_unzip);
     delete mesh;
     MPI_Finalize();
-    return 0;
+    return differ_g ? 1 : 0;
 }
