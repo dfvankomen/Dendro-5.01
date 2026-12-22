@@ -22,9 +22,8 @@ extern "C" void dgeev_(const char *, const char *, const int *, double *, const 
 using namespace dendroderivs;
 
 // Elements per axis so the closure rows fit between two closed faces (KO2 reads
-// 5 active points, KO4 6, KIMF 7). Only eleOrder 4 with wide padding needs two.
-// BUG: on that one-element block KO4 reads a padding point; KIMF throws. The KO
-// loop gates its rates there, and only reports the padding and constant checks.
+// 5 active points, KO4 6, KIMF 7). Only eleOrder 4 with wide padding needs two;
+// on its one-element block KO4 and KIMF must refuse two closed faces.
 static unsigned int block_elements(const std::string &order, unsigned int eo) {
     const unsigned int need = order == "KIMF"             ? 7
                               : order.rfind("KO2", 0) == 0 ? 5
@@ -59,6 +58,25 @@ int main() {
                         const size_t p = i + n * (j + n * k);
                         worst = std::max(worst, std::fabs(out[p] / u[p] - expect));
                     }
+            if (!fits) {
+                // the interior and one closed face work, two are refused
+                checked += 3;
+                const bool rate = worst < 1e-10 * std::fabs(expect);
+                bool one = true;
+                try {
+                    for (unsigned int f : {OCT_DIR_LEFT, OCT_DIR_RIGHT, OCT_DIR_DOWN, OCT_DIR_UP, OCT_DIR_BACK, OCT_DIR_FRONT})
+                        d->filter(u.data(), out.data(), wx.data(), wy.data(), wz.data(), dx, dy, dz, 1.0, sz, 1u << f);
+                } catch (const std::runtime_error &) { one = false; }
+                unsigned int refused = 0;
+                for (unsigned int f : {(1u << OCT_DIR_LEFT) | (1u << OCT_DIR_RIGHT), (1u << OCT_DIR_DOWN) | (1u << OCT_DIR_UP), (1u << OCT_DIR_BACK) | (1u << OCT_DIR_FRONT)}) {
+                    try {
+                        d->filter(u.data(), out.data(), wx.data(), wy.data(), wz.data(), dx, dy, dz, 1.0, sz, f);
+                    } catch (const std::runtime_error &e) { refused += std::string(e.what()).find("do not fit") != std::string::npos; }
+                }
+                bad += !rate + !one + (refused != 3);
+                std::printf("  %-10s n=%2u  closures do not fit: interior rate %s, one closed face %s, two closed faces refused on %u of 3 axes\n", order.c_str(), n, rate ? "ok" : "WRONG", one ? "ok" : "REFUSED", refused);
+                continue;
+            }
             // boundary blocks: the one-sided layers have their own rates, so
             // gate on the sign alone — every active point must be damped
             std::vector<double> ob(tot, 0.0);
@@ -107,17 +125,16 @@ int main() {
                                                       ? std::fabs(oc[p])
                                                       : HUGE_VAL);
                         }
-                checked += 2 * fits;
-                if (!fits) std::printf("  %-10s n=%2u  closures do not fit, the padding and constant lines below are not gated\n", order.c_str(), n);
+                checked += 2;
                 if (reads) {
-                    bad += fits;
+                    bad++;
                     std::printf(
                         "  %-10s n=%2u  bflag=ALL: %lu active points depend on "
                         "padding\n",
                         order.c_str(), n, reads);
                 }
                 if (cmax > 1e-10 / dz) {
-                    bad += fits;
+                    bad++;
                     std::printf(
                         "  %-10s n=%2u  bflag=ALL: constant not annihilated, "
                         "max |out| = %.3e\n",
