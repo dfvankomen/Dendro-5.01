@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 #include "derivatives.h"
@@ -26,6 +27,23 @@ static double time_ns(Fn &&fn, unsigned int it) {
                std::chrono::steady_clock::now() - t0)
                .count() /
            it;
+}
+
+// eleOrder 4 with wide padding: a line shorter than KO4's two closures
+static bool ko4_refuses(const std::string &order, unsigned int eo, unsigned int bf) {
+    for (unsigned int ax : {OCT_DIR_LEFT, OCT_DIR_DOWN, OCT_DIR_BACK})
+        if (order == "KO4" && eo + 1 < 6 && (bf >> ax & 3u) == 3u) return true;
+    return false;
+}
+
+template <typename Fn>
+static bool refused(Fn &&fn) {
+    try {
+        fn();
+    } catch (const std::runtime_error &e) {
+        return std::string(e.what()).find("do not fit") != std::string::npos;
+    }
+    return false;
 }
 
 int main() {
@@ -75,6 +93,18 @@ int main() {
 
             double worst = 0.0;
             for (unsigned int bf : bflags) {
+                if (ko4_refuses(order, eo, bf)) {
+                    std::vector<double> r(base);
+                    int n_ref = 0;
+                    for (DendroDerivatives *d : {ds.get(), dm.get(), &dc}) {
+                        n_ref += refused([&] { d->filter(u.data(), r.data(), wx.data(), wy.data(), wz.data(), dx, dy, dz, 0.1, sz, bf); });
+                        n_ref += refused([&] { d->filter_cako(u.data(), r.data(), wx.data(), wy.data(), wz.data(), dx, dy, dz, coeff.data(), sz, bf); });
+                    }
+                    n_ref += refused([&] { dm->ko_accumulate(r.data(), u.data(), 0.1, dx, dy, dz, sz, bf); });
+                    checked += 7;
+                    if (n_ref != 7 || r != base) { bad++; std::printf("  %sMatrix n=%u bflag=%u: %d of 7 calls refused, rhs %s\n", order.c_str(), n, bf, n_ref, r == base ? "untouched" : "written"); }
+                    continue;
+                }
                 // per-point (CAKO) entry
                 rs = base; rm = base; rc = base;
                 ds->filter_cako(u.data(), rs.data(), wx.data(), wy.data(), wz.data(), dx, dy, dz, coeff.data(), sz, bf);
