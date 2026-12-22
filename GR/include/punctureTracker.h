@@ -2,8 +2,9 @@
  * @file punctureTracker.h
  * @brief Moving-puncture (black-hole) position tracking.
  *
- * Integrates the puncture coordinates along the shift, dx^i/dt = -beta^i,
- * with forward Euler. Theory-agnostic: needs only the mesh, the zipped
+ * Integrates the puncture coordinates along the shift, dx^i/dt = -beta^i, with
+ * a second-order Heun update when the caller carries the velocity between
+ * steps, else forward Euler. Theory-agnostic: needs only the mesh, the zipped
  * evolution variables, and the indices of the three shift components. Mirrors
  * the GW-extraction pattern (dendro_gr::extractFarFieldPsi4) -- the solver
  * wires the config and calls into here.
@@ -31,25 +32,15 @@
 namespace dendro_gr {
 
 /**
- * @brief Advance puncture locations by one forward-Euler step of dx^i/dt =
- *        -beta^i.
- *
- * @param pMesh         active octree mesh.
- * @param zipVars       zipped evolution variables (indexed by the var enum).
- * @param beta_idx      indices of beta^{0,1,2} within @p zipVars.
- * @param in            current puncture locations (size @p num_bhs).
- * @param out           updated puncture locations (size @p num_bhs); may alias
- *                      a different buffer than @p in.
- * @param num_bhs       number of punctures.
- * @param grid_limits   {min,max} of the octree (integer) grid.
- * @param domain_limits {min,max} of the physical computational domain.
- * @param dt            time increment since the last update.
+ * @brief Interpolate the shift at @p num_bhs points; @p shift is identical on
+ *        every rank. Collective; other parameters as in trackPunctures.
  */
-inline void trackPunctures(const ot::Mesh* pMesh, double** zipVars,
-                           const unsigned int beta_idx[3], const Point* in,
-                           Point* out, unsigned int num_bhs,
-                           const Point grid_limits[2],
-                           const Point domain_limits[2], double dt) {
+inline void interpolatePunctureShift(const ot::Mesh* pMesh, double** zipVars,
+                                     const unsigned int beta_idx[3],
+                                     const Point* pts, Point* shift,
+                                     unsigned int num_bhs,
+                                     const Point grid_limits[2],
+                                     const Point domain_limits[2]) {
     const unsigned int total = num_bhs * 3;
 
     std::vector<double> beta0(num_bhs, 0.0), beta1(num_bhs, 0.0),
@@ -59,9 +50,9 @@ inline void trackPunctures(const ot::Mesh* pMesh, double** zipVars,
     std::vector<double> bh_pts(total, 0.0);
 
     for (unsigned int b = 0; b < num_bhs; ++b) {
-        bh_pts[b * 3 + 0] = in[b].x();
-        bh_pts[b * 3 + 1] = in[b].y();
-        bh_pts[b * 3 + 2] = in[b].z();
+        bh_pts[b * 3 + 0] = pts[b].x();
+        bh_pts[b * 3 + 1] = pts[b].y();
+        bh_pts[b * 3 + 2] = pts[b].z();
     }
 
     // only ranks that own a puncture point return a non-empty validIndices
@@ -90,11 +81,70 @@ inline void trackPunctures(const ot::Mesh* pMesh, double** zipVars,
     MPI_Bcast(global_beta.data(), total, MPI_DOUBLE, root_rank,
               pMesh->getMPIGlobalCommunicator());
 
-    for (unsigned int b = 0; b < num_bhs; ++b) {
-        out[b] = Point(in[b].x() - global_beta[b * 3 + 0] * dt,
-                       in[b].y() - global_beta[b * 3 + 1] * dt,
-                       in[b].z() - global_beta[b * 3 + 2] * dt);
+    for (unsigned int b = 0; b < num_bhs; ++b)
+        shift[b] = Point(global_beta[b * 3 + 0], global_beta[b * 3 + 1],
+                         global_beta[b * 3 + 2]);
+}
+
+/**
+ * @brief Advance puncture locations by one step of dx^i/dt = -beta^i.
+ * Collective.
+ *
+ * With @p vel and @p hasVel: Heun, predicting from the carried velocity and
+ * correcting with -beta of the current fields at the predicted point; Euler
+ * while *hasVel is false. With either null: forward Euler.
+ *
+ * @param pMesh         active octree mesh.
+ * @param zipVars       zipped evolution variables (indexed by the var enum).
+ * @param beta_idx      indices of beta^{0,1,2} within @p zipVars.
+ * @param in            current puncture locations (size @p num_bhs).
+ * @param out           updated puncture locations (size @p num_bhs); may alias
+ *                      a different buffer than @p in.
+ * @param num_bhs       number of punctures.
+ * @param grid_limits   {min,max} of the octree (integer) grid.
+ * @param domain_limits {min,max} of the physical computational domain.
+ * @param dt            time increment since the last update.
+ * @param vel           in/out: velocity from the previous call (size
+ *                      @p num_bhs).
+ * @param hasVel        in/out: whether @p vel holds a velocity; set true.
+ */
+inline void trackPunctures(const ot::Mesh* pMesh, double** zipVars,
+                           const unsigned int beta_idx[3], const Point* in,
+                           Point* out, unsigned int num_bhs,
+                           const Point grid_limits[2],
+                           const Point domain_limits[2], double dt,
+                           Point* vel = nullptr, bool* hasVel = nullptr) {
+    std::vector<Point> shift(num_bhs);
+    if (!vel || !hasVel) {
+        interpolatePunctureShift(pMesh, zipVars, beta_idx, in, shift.data(),
+                                 num_bhs, grid_limits, domain_limits);
+        for (unsigned int b = 0; b < num_bhs; ++b)
+            out[b] = Point(in[b].x() - shift[b].x() * dt,
+                           in[b].y() - shift[b].y() * dt,
+                           in[b].z() - shift[b].z() * dt);
+        return;
     }
+
+    std::vector<Point> pred(in, in + num_bhs);
+    if (*hasVel)
+        for (unsigned int b = 0; b < num_bhs; ++b)
+            pred[b] =
+                Point(in[b].x() + dt * vel[b].x(), in[b].y() + dt * vel[b].y(),
+                      in[b].z() + dt * vel[b].z());
+    interpolatePunctureShift(pMesh, zipVars, beta_idx, pred.data(),
+                             shift.data(), num_bhs, grid_limits, domain_limits);
+
+    for (unsigned int b = 0; b < num_bhs; ++b) {
+        const Point v(-shift[b].x(), -shift[b].y(), -shift[b].z());
+        const Point w = *hasVel ? Point(0.5 * (vel[b].x() + v.x()),
+                                        0.5 * (vel[b].y() + v.y()),
+                                        0.5 * (vel[b].z() + v.z()))
+                                : v;
+        out[b]        = Point(in[b].x() + dt * w.x(), in[b].y() + dt * w.y(),
+                              in[b].z() + dt * w.z());
+        vel[b]        = v;
+    }
+    *hasVel = true;
 }
 
 /**
