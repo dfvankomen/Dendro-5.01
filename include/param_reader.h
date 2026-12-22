@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <iostream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace dendro_params {
@@ -79,6 +80,23 @@ bool try_read(const toml::value& root, const std::string& section,
     return false;
 }
 
+// The array's entries as T. toml11 refuses an integer entry for a float T, and
+// a par file may write a corner as -4.
+template <typename T>
+std::vector<T> array_values(const toml::value& array) {
+    std::vector<T> values;
+    for (const auto& entry : array.as_array()) {
+        if constexpr (std::is_floating_point_v<T>) {
+            if (entry.is_integer()) {
+                values.push_back(static_cast<T>(entry.as_integer()));
+                continue;
+            }
+        }
+        values.push_back(toml::get<T>(entry));
+    }
+    return values;
+}
+
 // Overload for fixed-size C arrays.
 template <typename T, std::size_t N>
 bool try_read_array(const toml::value& root, const std::string& section,
@@ -90,32 +108,32 @@ bool try_read_array(const toml::value& root, const std::string& section,
     if (root.contains(section)) {
         const auto& tbl = root.at(section);
         if (tbl.contains(key)) {
-            vec   = toml::find<std::vector<T>>(tbl, key);
+            vec   = array_values<T>(tbl.at(key));
             found = true;
         }
         if (!found) {
             std::string ci = find_key_ci(tbl, key);
             if (!ci.empty()) {
-                vec   = toml::find<std::vector<T>>(tbl, ci);
+                vec   = array_values<T>(tbl.at(ci));
                 found = true;
             }
         }
     }
     if (!found && root.contains(key)) {
-        vec   = toml::find<std::vector<T>>(root, key);
+        vec   = array_values<T>(root.at(key));
         found = true;
     }
     if (!found && !legacy_prefix.empty()) {
         std::string legacy = legacy_prefix + key;
         if (root.contains(legacy)) {
-            vec   = toml::find<std::vector<T>>(root, legacy);
+            vec   = array_values<T>(root.at(legacy));
             found = true;
         }
     }
     if (!found && !alt_prefix.empty()) {
         std::string prefixed = alt_prefix + key;
         if (root.contains(prefixed)) {
-            vec   = toml::find<std::vector<T>>(root, prefixed);
+            vec   = array_values<T>(root.at(prefixed));
             found = true;
         }
     }
