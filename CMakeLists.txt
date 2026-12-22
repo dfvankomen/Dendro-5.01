@@ -856,6 +856,16 @@ if(BUILD_DENDRO_EXAMPLES)
   if(TARGET dendro_gr)
     dendro_add_example(testGwExtract test/src/testGwExtract.cpp)
     target_link_libraries(testGwExtract PRIVATE dendro_gr)
+
+    dendro_add_example(testPunctureTracker test/src/testPunctureTracker.cpp)
+    target_link_libraries(testPunctureTracker PRIVATE dendro_gr)
+    foreach(NP 1 4)
+      add_test(NAME testPunctureTracker_${NP}rank
+               COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${NP}
+                       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testPunctureTracker>
+                       ${MPIEXEC_POSTFLAGS})
+      set_tests_properties(testPunctureTracker_${NP}rank PROPERTIES TIMEOUT 300)
+    endforeach()
   endif()
 
   dendro_add_example(testLTSBlkVec ODE/examples/testLTSBlkVec.cpp)
