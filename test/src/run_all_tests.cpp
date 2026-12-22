@@ -28,6 +28,8 @@
 
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
+    // each validator's result counts (assert() is compiled out in Release)
+    int fails = 0;
     MPI_Comm comm = MPI_COMM_WORLD;
 
     int rank, npes;
@@ -352,8 +354,8 @@ int main(int argc, char** argv) {
     }
 
     // assert(ot::test::isElementalNodalValuesValid(&mesh,&(*(funcVal.begin())),func,1e-3));
-    ot::test::isElementalNodalValuesValid(mesh, &(*(funcVal.begin())), func,
-                                          1e-3);
+    fails += !ot::test::isElementalNodalValuesValid(
+        mesh, &(*(funcVal.begin())), func, 1e-3);
 
     if (!rank) {
         std::cout << YLW
@@ -381,6 +383,7 @@ int main(int argc, char** argv) {
     }
 
     // assert(ot::test::isElementalNodalValuesValid(&mesh,&(*(funcVal.begin())),func,1e-3));
+    // not counted: it returns true whatever it finds
     ot::test::isElementalContributionValid(mesh, func, func, 1e-3);
 
     if (!rank) {
@@ -410,7 +413,8 @@ int main(int argc, char** argv) {
 
     {
         mesh->unzip(&(*(funcVal.begin())), &(*(funcValUnZip.begin())));
-        ot::test::isUnzipValid(mesh, &(*(funcValUnZip.begin())), func, 1e-3);
+        fails += !ot::test::isUnzipValid(mesh, &(*(funcValUnZip.begin())), func,
+                                         1e-3);
     }
 
     if (!rank) {
@@ -465,8 +469,9 @@ int main(int argc, char** argv) {
         mesh->unzipDG(funcValDG, funcValDGUnzip, dof);
         // //std::cout<<"unzip ended "<<std::endl;
         // //assert(ot::test::isUnzipValid(&mesh,&(*(funcValUnZip.begin())),func,1e-3));
-        ot::test::isUnzipValid(mesh, funcValDGUnzip, func, 1e-3);
-        ot::test::isUnzipValid(mesh, funcValDGUnzip + 1 * uzSz, func, 1e-3);
+        fails += !ot::test::isUnzipValid(mesh, funcValDGUnzip, func, 1e-3);
+        fails += !ot::test::isUnzipValid(mesh, funcValDGUnzip + 1 * uzSz, func,
+                                         1e-3);
         mesh->destroyVector(funcValDG);
         mesh->destroyVector(funcValDGUnzip);
     }
@@ -1104,8 +1109,8 @@ int main(int argc, char** argv) {
                           << NRM << std::endl;
             }
 
-            ot::test::isUnzipValid(mesh, &(*(funcValUnZip.begin())), func,
-                                   1e-3);
+            fails += !ot::test::isUnzipValid(mesh, &(*(funcValUnZip.begin())),
+                                             func, 1e-3);
 
             if (!rank) {
                 std::cout << YLW
@@ -1150,7 +1155,13 @@ int main(int argc, char** argv) {
 
     delete mesh;
     if (!rank) std::cout << " all tests ended " << std::endl;
+    int fails_g = 0;
+    MPI_Allreduce(&fails, &fails_g, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+    if (!rank)
+        std::cout << "run_all_tests: " << fails_g
+                  << " validator call(s) failed on some rank: "
+                  << (fails_g ? "FAIL" : "PASS") << std::endl;
     MPI_Finalize();
 
-    return 0;
+    return fails_g ? 1 : 0;
 }

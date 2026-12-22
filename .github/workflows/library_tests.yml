@@ -37,36 +37,27 @@ jobs:
         # hand-kept target list drifts (tests added since were never built)
         run: cmake --build build --parallel $(nproc)
 
-      - name: Test Octree Utilities (rm Dupes)
-        run: cd build && mpirun -np 4 ./testOctUtils 600 3 8 1e-5 0 1
-
-      - name: Test Octree Utilities (Construct Octree)
-        run: cd build && mpirun -np 4 ./testOctUtils 600 3 8 1e-5 0 2
-
-      - name: Test Octree Utilities (balancedOctree Octree)
-        run: cd build && mpirun -np 4 ./testOctUtils 600 3 8 1e-5 0 6
-
-      - name: Test E2N Mapping
-        run: cd build && mpirun -np 4 ./meshE2NCheck testing 100 3 8 1e-5 0 1 2
-
-      - name: Test Interpolation
-        run: cd build && mpirun -np 1 ./testInterp 8 1e-5 1e-5 6 0
-
-      - name: Test Element-Face Interpolation Clamp
-        run: cd build && mpirun -np 4 ./testInterpFaceClamp
-
-      - name: Test AEH BHaHAHA Input Guards
-        run: cd build && mpirun -np 3 ./testAehBhahahaGuards
-
-      - name: Run All Tests
-        run: cd build && mpirun -np 4 ./run_all_tests 8 1e-5 0.1 6
-
-      - name: Test Heat Equation Solver
-        run: cd build && mpirun -np 4 ./heatEq 8 1e-5 1e-5 6
-
-      - name: Test Laplace Equation Solver
-        run: cd build && mpirun -np 4 ./laplaceEq 8 1e-5 1e-5 6 100
-
       # the per-push tier; scripts/premerge.sh runs the premerge label too
       - name: Run ctest
         run: cd build && ctest --output-on-failure --timeout 300 -LE premerge
+
+  # build only, in parallel with the test job: the code must stay C++17
+  cxx17-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgsl-dev libopenblas-dev liblapack-dev
+
+      - name: Setup MPI
+        uses: mpi4py/setup-mpi@v1
+
+      - name: CMake Configuration
+        run: cmake -S . -B build -D CMAKE_BUILD_TYPE=Release -D BUILD_DENDRO_EXAMPLES=ON -D CMAKE_CXX_STANDARD=17
+
+      - name: Build Targets
+        run: cmake --build build --parallel $(nproc)

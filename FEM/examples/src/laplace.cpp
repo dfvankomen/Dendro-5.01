@@ -294,6 +294,8 @@ int main(int argc, char** argv) {
             if(isnanf(rhs[i]))std::cout<<"rank: "<<rank<<" node: "<<i<<" value:
        "<<rhs[i]<<std::endl;*/
 
+    int cgFailed = 0;
+    double err = 0.0, umax = 0.0;
     if (mesh->isActive()) {
         activeComm             = mesh->getMPICommunicator();
         activeRank             = mesh->getMPIRank();
@@ -318,7 +320,19 @@ int main(int argc, char** argv) {
             std::cout << "(Mf_min , Mf_max): ( " << vec_min << " , " << vec_max
                       << " ) " << std::endl;
 
-        linalg::CG(mesh, u, Mrhs, maxIter, cg_tol);
+        cgFailed = linalg::CG(mesh, u, Mrhs, maxIter, cg_tol);
+        // -lap u = f with f = -12 pi^2 sin(2 pi x) sin(2 pi y) sin(2 pi z), 0
+        // on the boundary: the exact solution is u = f / (12 pi^2)
+        double* uExact = mesh->createVector<double>(
+            [f_rhs](double x, double y, double z) {
+                return f_rhs(x, y, z) / (12 * M_PI * M_PI);
+            });
+        for (unsigned int i = nodeLocalBegin; i < nodeLocalEnd; i++) {
+            if (!std::isfinite(u[i])) cgFailed = 1;  // std::max drops NaN
+            err  = std::max(err, std::fabs(u[i] - uExact[i]));
+            umax = std::max(umax, std::fabs(uExact[i]));
+        }
+        delete[] uExact;
 
         fem::operators::poisson::deallocateWorkSpace();
 
@@ -334,5 +348,21 @@ int main(int argc, char** argv) {
 
     // delete [] mesh;
 
+    int cgFailed_g = 0;
+    double err_g = 0.0, umax_g = 0.0;
+    MPI_Allreduce(&cgFailed, &cgFailed_g, 1, MPI_INT, MPI_MAX, comm);
+    MPI_Allreduce(&err, &err_g, 1, MPI_DOUBLE, MPI_MAX, comm);
+    MPI_Allreduce(&umax, &umax_g, 1, MPI_DOUBLE, MPI_MAX, comm);
+    // relative max-norm error; the mesh resolves f to wavelet_tol, so the
+    // solution error is O(wavelet_tol); 100x leaves room for cg_tol
+    const double relErr = err_g / umax_g;
+    const bool ok       = !cgFailed_g && relErr < 100.0 * wavelet_tol;
+    if (!rank)
+        std::cout << "laplaceEq: CG "
+                  << (cgFailed_g ? "did not converge" : "converged")
+                  << ", relative max error " << relErr << " (limit "
+                  << 100.0 * wavelet_tol << "): " << (ok ? "PASS" : "FAIL")
+                  << std::endl;
     MPI_Finalize();
+    return ok ? 0 : 1;
 }

@@ -46,6 +46,50 @@ int readPtsFromFile(char* filename, std::vector<double>& pts) {
     return 1;
 }  // end function
 
+// Runs createMesh's sequence on a block of 32^3 finest cells. Returns the
+// coarsest balanced leaf level in the block, or -1 if the tree has a hole.
+int coarsestLeafInDenseBlock(unsigned int dim, unsigned int maxDepth,
+                             double tol, MPI_Comm comm) {
+    int rank, npes;
+    MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &npes);
+
+    const unsigned int width = 32, begin = 1u << (maxDepth - 2);
+    std::vector<ot::TreeNode> pts, unique, constructed, balanced, unused;
+    for (unsigned int i = rank; i < width * width * width; i += npes)
+        pts.push_back(ot::TreeNode(begin + i % width,
+                                   begin + (i / width) % width,
+                                   begin + i / (width * width), maxDepth, dim,
+                                   maxDepth));
+
+    ot::TreeNode root(0, 0, 0, 0, dim, maxDepth);
+    SFC::parSort::SFC_treeSort(pts, unique, unused, unused, tol, maxDepth, root,
+                               0, 1, TS_REMOVE_DUPLICATES, 2, comm);
+    SFC::parSort::SFC_treeSort(unique, unused, constructed, unused, tol,
+                               maxDepth, root, 0, 1, TS_CONSTRUCT_OCTREE, 2,
+                               comm);
+    SFC::parSort::SFC_treeSort(constructed, unused, unused, balanced, tol,
+                               maxDepth, root, 0, 1, TS_BALANCE_OCTREE, 2,
+                               comm);
+
+    const bool complete = npes == 1 ? seq::test::isComplete(balanced)
+                                    : par::test::isComplete(balanced, comm);
+    if (!complete) return -1;
+
+    int coarsest = maxDepth, coarsest_g = 0;
+    auto overlaps = [&](unsigned int x, unsigned int len) {
+        return x < begin + width && x + len > begin;
+    };
+    for (const auto& oct : balanced) {
+        const unsigned int len = 1u << (maxDepth - oct.getLevel());
+        if (overlaps(oct.getX(), len) && overlaps(oct.getY(), len) &&
+            overlaps(oct.getZ(), len))
+            coarsest = std::min(coarsest, (int)oct.getLevel());
+    }
+    par::Mpi_Allreduce(&coarsest, &coarsest_g, 1, MPI_MIN, comm);
+    return coarsest_g;
+}
+
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
 
@@ -82,6 +126,7 @@ int main(int argc, char** argv) {
 
     if (argc > 6) options = atoi(argv[6]);
 
+    m_uiMaxDepth = maxDepth;  // the SFC comparator and treeSort read the global
     _InitializeHcurve(dim);
     if (!rank)
         std::cout << "Initialized Hcurves for dimention " << dim << std::endl;
@@ -174,6 +219,13 @@ int main(int argc, char** argv) {
                      "========"
                   << NRM << std::endl;
 
+    // checks run in every build type (assert() is compiled out in Release)
+    int failures = 0;
+    auto check   = [&](const char* what, bool ok) {
+        if (ok) return;
+        failures++;
+        if (!rank) std::cout << "FAILED: " << what << std::endl;
+    };
     if (npes == 1) {
         if (!rank)
             std::cout << RED
@@ -194,9 +246,15 @@ int main(int argc, char** argv) {
                                    pNodesSorted, pNodesConstructed,
                                    pNodesBalanced, maxDepth, maxDepth, root, 0,
                                    1, options);
-        assert(seq::test::isUniqueAndSorted(pNodesSorted));
-        assert(seq::test::isUniqueAndSorted(pNodesConstructed));
-        assert(seq::test::isUniqueAndSorted(pNodesBalanced));
+        check("sorted unique", seq::test::isUniqueAndSorted(pNodesSorted));
+        check("constructed unique",
+              seq::test::isUniqueAndSorted(pNodesConstructed));
+        check("balanced unique", seq::test::isUniqueAndSorted(pNodesBalanced));
+        if (options & TS_CONSTRUCT_OCTREE)
+            check("constructed complete",
+                  seq::test::isComplete(pNodesConstructed));
+        if (options & TS_BALANCE_OCTREE)
+            check("balanced complete", seq::test::isComplete(pNodesBalanced));
 
         /*bool isUniqueSorted=seq::test::isUniqueAndSorted(pNodesSorted);
 
@@ -250,12 +308,33 @@ int main(int argc, char** argv) {
         SFC::parSort::SFC_treeSort(tmpNodes, pNodesSorted, pNodesConstructed,
                                    pNodesBalanced, tol, maxDepth, root, 0, 1,
                                    options, 2, MPI_COMM_WORLD);
-        assert(par::test::isUniqueAndSorted(pNodesSorted, MPI_COMM_WORLD));
-        assert(par::test::isUniqueAndSorted(pNodesConstructed, MPI_COMM_WORLD));
-        assert(par::test::isUniqueAndSorted(pNodesBalanced, MPI_COMM_WORLD));
+        check("sorted unique",
+              par::test::isUniqueAndSorted(pNodesSorted, MPI_COMM_WORLD));
+        check("constructed unique",
+              par::test::isUniqueAndSorted(pNodesConstructed, MPI_COMM_WORLD));
+        check("balanced unique",
+              par::test::isUniqueAndSorted(pNodesBalanced, MPI_COMM_WORLD));
+        // containsAncestor is true when no octant is an ancestor of the next
+        check("constructed no ancestor",
+              par::test::containsAncestor(pNodesConstructed, MPI_COMM_WORLD));
+        check("balanced no ancestor",
+              par::test::containsAncestor(pNodesBalanced, MPI_COMM_WORLD));
+        if (options & TS_CONSTRUCT_OCTREE)
+            check("constructed complete",
+                  par::test::isComplete(pNodesConstructed, MPI_COMM_WORLD));
+        if (options & TS_BALANCE_OCTREE)
+            check("balanced complete",
+                  par::test::isComplete(pNodesBalanced, MPI_COMM_WORLD));
+    }
 
-        assert(par::test::containsAncestor(pNodesConstructed, MPI_COMM_WORLD));
-        assert(par::test::containsAncestor(pNodesBalanced, MPI_COMM_WORLD));
+    if ((options & TS_BALANCE_OCTREE) && maxDepth >= 7) {  // the block fits
+        const int coarsest =
+            coarsestLeafInDenseBlock(dim, maxDepth, tol, MPI_COMM_WORLD);
+        if (!rank)
+            std::cout << "dense block: coarsest balanced leaf at level "
+                      << coarsest << std::endl;
+        check("dense block keeps level maxDepth - 2",
+              coarsest >= (int)maxDepth - 2);
     }
 
     localSz = pNodesSorted.size();
@@ -313,6 +392,10 @@ int main(int argc, char** argv) {
 
     treeNodesTovtk(pNodesConstructed, rank, "completeOctree");
     treeNodesTovtk(pNodesBalanced, rank, "balOctree");
+    if (!rank)
+        std::cout << "testOctUtils options " << options << ": " << failures
+                  << " check(s) failed: " << (failures ? "FAIL" : "PASS")
+                  << std::endl;
     MPI_Finalize();
-    return 0;
+    return failures ? 1 : 0;
 }
