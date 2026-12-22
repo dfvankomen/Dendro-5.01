@@ -2,7 +2,8 @@
 // against an analytic field. outflow_rhs: f_t = -v . grad f. exact_incoming_rhs:
 // the exact f*_t for exact gradients (roundoff), and f*_t - v . (grad_h - grad)
 // for E6 gradients, converging with h. Catches a wrong sign, component or edge
-// mean in the incoming term. Exit code 0 = pass.
+// mean in the incoming term. sommerfeld_metric_rhs: sommerfeld_rhs for K = 1, and
+// f_t of an outgoing ellipsoidal wave for a full K. Exit code 0 = pass.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +22,79 @@ void exact(double x, double y, double z, double* g) {
     for (int a = 0; a < 3; a++) g[a + 1] = -K[a] * std::sin(ph);
 }
 const double UNSET = 123.0;
+
+// K^-1 with every entry different, and u = sin(t - r) / r at t = 0
+const double KINV[6] = {1.5, 0.3, -0.4, 1.1, 0.2, 2.1};
+void outgoing(double x, double y, double z, double* u) {
+    const double g[3] = {KINV[0] * x + KINV[1] * y + KINV[2] * z,
+                         KINV[1] * x + KINV[3] * y + KINV[4] * z,
+                         KINV[2] * x + KINV[4] * y + KINV[5] * z};
+    const double r    = std::sqrt(x * g[0] + y * g[1] + z * g[2]);
+    u[0]              = -std::sin(r) / r;
+    for (int a = 0; a < 3; a++)
+        u[a + 1] = (std::sin(r) / r - std::cos(r)) / r * g[a] / r;
+    u[4] = std::cos(r) / r;
+}
+
+int sommerfeld_metric() {
+    const unsigned int pw = 3, n = 19, sz[3] = {n, n, n};
+    const double pmin[3] = {-1.7, -1.9, -2.1}, pmax[3] = {2.3, 2.6, 2.4};
+    const size_t tot     = (size_t)n * n * n;
+    std::vector<double> f(tot), dx(tot), dy(tot), dz(tot), ft(tot);
+    for (unsigned int k = 0; k < n; k++)
+        for (unsigned int j = 0; j < n; j++)
+            for (unsigned int i = 0; i < n; i++) {
+                const size_t p = i + n * (j + (size_t)n * k);
+                double u[5];
+                outgoing(pmin[0] + i * (pmax[0] - pmin[0]) / (n - 1),
+                         pmin[1] + j * (pmax[1] - pmin[1]) / (n - 1),
+                         pmin[2] + k * (pmax[2] - pmin[2]) / (n - 1), u);
+                f[p]  = u[0];
+                dx[p] = u[1];
+                dy[p] = u[2];
+                dz[p] = u[3];
+                ft[p] = u[4];
+            }
+    const double one[6] = {1.0, 0.0, 0.0, 1.0, 0.0, 1.0};
+    int fail            = 0;
+    double iso_err      = 0.0;
+    for (unsigned int bf : {0u, 1u, 2u, 4u, 8u, 16u, 32u, 63u}) {
+        std::vector<double> iso(tot, UNSET), unit(tot, UNSET), met(tot, UNSET);
+        dendro_bc::sommerfeld_rhs(iso.data(), f.data(), dx.data(), dy.data(),
+                                  dz.data(), pmin, pmax, 1.7, 0.2, sz, bf, pw);
+        dendro_bc::sommerfeld_metric_rhs(unit.data(), f.data(), dx.data(),
+                                         dy.data(), dz.data(), pmin, pmax, 1.7,
+                                         0.2, one, sz, bf, pw);
+        dendro_bc::sommerfeld_metric_rhs(met.data(), f.data(), dx.data(),
+                                         dy.data(), dz.data(), pmin, pmax, 1.0,
+                                         0.0, KINV, sz, bf, pw);
+        double e_unit = 0.0, e_wave = 0.0;
+        size_t layers = 0;
+        for (size_t p = 0; p < tot; p++) {
+            e_unit = std::max(e_unit, std::fabs(unit[p] - iso[p]));
+            if (met[p] != UNSET)
+                e_wave = std::max(e_wave, std::fabs(met[p] - ft[p]));
+            layers += (met[p] != UNSET) != (iso[p] != UNSET);
+        }
+        if (bf == 63u) {
+            dendro_bc::sommerfeld_rhs(iso.data(), f.data(), dx.data(),
+                                      dy.data(), dz.data(), pmin, pmax, 1.0,
+                                      0.0, sz, bf, pw);
+            for (size_t p = 0; p < tot; p++)
+                if (iso[p] != UNSET)
+                    iso_err = std::max(iso_err, std::fabs(iso[p] - ft[p]));
+        }
+        printf("sommerfeld bflag=%2u K=1 %.2e wave %.2e other nodes %zu\n", bf,
+               e_unit, e_wave, layers);
+        // roundoff bounds: a few ulp of O(1) terms
+        fail += e_unit > 1e-13;
+        fail += e_wave > 1e-13;
+        fail += layers != 0;
+    }
+    printf("sommerfeld_rhs on the same wave: %.2e\n", iso_err);
+    fail += iso_err < 1e-2;  // the wave does tell the two radii apart
+    return fail;
+}
 }  // namespace
 
 int main() {
@@ -30,7 +104,7 @@ int main() {
         for (int a = 0; a < 3; a++) vel[d][a] = 0.3 + 0.17 * d - 0.45 * a;
 
     const unsigned int eo = 6, pw = 3, all = 63u;
-    int fail = 0;
+    int fail = sommerfeld_metric();
     double prev = 0.0;
     for (unsigned int ne : {2u, 4u}) {
         const unsigned int n = ne * eo + 1 + 2 * pw;
