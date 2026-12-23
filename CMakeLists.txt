@@ -564,6 +564,7 @@ if(WITH_CUDA)
         GPU/include/derivs_cu.cuh
         GPU/src/mesh_gpu.cu
         GPU/src/refel_const.cu
+        GPU/src/dvec_gpu.cu
   )
 
   set_target_properties(dendro5 PROPERTIES CUDA_SEPARABLE_COMPILATION ON)

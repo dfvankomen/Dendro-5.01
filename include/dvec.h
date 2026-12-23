@@ -10,6 +10,7 @@
  */
 
 #pragma once
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -27,6 +28,25 @@ enum DVEC_TYPE {
     OCT_CELL_CENTERED
 };
 enum DVEC_LOC { HOST = 0, DEVICE };
+
+#ifdef WITH_CUDA
+/**
+ * @brief DVector's CUDA calls for float and double (GPU/src/dvec_gpu.cu).
+ */
+// NOTE: nvcc and the host compiler both compile DVector and the linker keeps
+// either copy, so no member may depend on __CUDACC__.
+template <typename T>
+struct DVecCuda {
+    static T* host_malloc(unsigned int n);
+    static void host_free(T* ptr);
+    static T* device_malloc(unsigned int n);
+    static void device_free(T* ptr);
+    static void device_copy(T* dst, const T* src, unsigned int n);
+    static void device_axpy(unsigned int lb, unsigned int le,
+                            unsigned int szpdof, unsigned int dof, T a,
+                            const T* x, T* y);
+};
+#endif
 
 template <typename T, typename I>
 class DVector {
@@ -218,8 +238,11 @@ void DVector<T, I>::create_vector(const ot::Mesh* pMesh, DVEC_TYPE type,
     if (!(pMesh->isActive())) return;
 
     if (m_vec_loc == DVEC_LOC::HOST) {
-#ifdef __CUDACC__
-        m_data_ptr = GPUDevice::host_malloc<T>(m_size);
+#ifdef WITH_CUDA
+        m_data_ptr = DVecCuda<T>::host_malloc(m_size);
+#ifdef DVEC_ZERO_ALLOC
+        std::fill_n(m_data_ptr, m_size, T{});
+#endif
 #else
 
 #if defined(DENDRO_HYBRID_OMP)
@@ -312,12 +335,14 @@ void DVector<T, I>::create_vector(const ot::Mesh* pMesh, DVEC_TYPE type,
 #endif
 // end DVEC_ZERO_ALLOC
 #endif
-        // end __CUDACC__ if
+        // end WITH_CUDA if
 
     } else if (m_vec_loc == DVEC_LOC::DEVICE) {
-#ifdef __CUDACC__
-        // #pragma message("dvec.h compiling with cuda")
-        m_data_ptr = GPUDevice::device_malloc<T>(m_size);
+#ifdef WITH_CUDA
+        m_data_ptr = DVecCuda<T>::device_malloc(m_size);
+#else
+        dendro_log("a device vector needs a build with WITH_CUDA=ON");
+        MPI_Abort(m_comm, 1);
 #endif
 
     } else {
@@ -369,15 +394,15 @@ void DVector<T, I>::destroy_vector() {
     if (m_data_ptr == nullptr) return;
 
     if (m_vec_loc == DVEC_LOC::HOST) {
-#ifdef __CUDACC__
-        GPUDevice::host_free<T>(m_data_ptr);
+#ifdef WITH_CUDA
+        DVecCuda<T>::host_free(m_data_ptr);
 #else
         free(m_data_ptr);
 #endif
 
     } else if (m_vec_loc == DVEC_LOC::DEVICE) {
-#ifdef __CUDACC__
-        GPUDevice::device_free<T>(m_data_ptr);
+#ifdef WITH_CUDA
+        DVecCuda<T>::device_free(m_data_ptr);
 #endif
     } else {
         dendro_log(" unknown vector deallocation location specified");
@@ -428,10 +453,8 @@ void DVector<T, I>::copy_data(const DVector<T, I>& v) {
         std::memcpy(m_data_ptr, dptr, sizeof(T) * m_size);
 #endif
     } else if (v.m_vec_loc == DVEC_LOC::DEVICE) {
-#ifdef __CUDACC__
-        GPUDevice::check_error(cudaMemcpy(m_data_ptr, v.m_data_ptr,
-                                          sizeof(T) * m_size,
-                                          cudaMemcpyDeviceToDevice));
+#ifdef WITH_CUDA
+        DVecCuda<T>::device_copy(m_data_ptr, v.m_data_ptr, m_size);
 #endif
     }
 
@@ -488,18 +511,11 @@ void DVector<T, I>::axpy(const ot::Mesh* const pMesh, T a,
         }
 
     } else if (x.m_vec_loc == DVEC_LOC::DEVICE) {
-#ifdef __CUDACC__
+#ifdef WITH_CUDA
         if (x.m_dof == 0 || x.m_size == 0) return;
-        const unsigned int lb     = pMesh->getNodeLocalBegin();
-        const unsigned int le     = pMesh->getNodeLocalEnd();
-        const unsigned int szpdof = x.m_size / x.m_dof;
-        // axpy_cu<<<x.m_size/1024 + 1, 1024>>>(x.m_size,a, x.m_data_ptr
-        // ,y.m_data_ptr);
-        dim3 gb = dim3((le - lb) / GPU_MAX_THREADS_PER_BLOCK + 1, x.m_dof, 1);
-        dim3 tb = dim3(GPU_MAX_THREADS_PER_BLOCK, 1, 1);
-        axpy_cu_2d<<<gb, tb>>>(lb, le, szpdof, a, x.m_data_ptr, y.m_data_ptr);
-        GPUDevice::device_synchronize();
-        GPUDevice::check_last_error();
+        DVecCuda<T>::device_axpy(
+            pMesh->getNodeLocalBegin(), pMesh->getNodeLocalEnd(),
+            x.m_size / x.m_dof, x.m_dof, a, x.m_data_ptr, y.m_data_ptr);
 #endif
     }
 }
