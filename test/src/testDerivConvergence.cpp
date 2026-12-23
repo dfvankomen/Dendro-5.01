@@ -251,7 +251,7 @@ static const std::vector<double> &coeffs_for(const std::string &name,
     if (name == "BYUT6R2" || name == "BYUP6R2") return ZERO_THREE;
     // empty: every free parameter is zero, the shipped scheme
     static const std::vector<double> SHIPPED = {};
-    if (name == "BYUP8") return SHIPPED;
+    if (name == "BYUT4" || name == "BYUP8") return SHIPPED;
     return PLACEHOLDER;
 }
 
