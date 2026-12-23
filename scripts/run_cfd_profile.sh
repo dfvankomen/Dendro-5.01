@@ -21,8 +21,9 @@ USAGE
 
   All options are environment variables (defaults in brackets):
     VARIANTS    ISA labels to build/run     [nosimd avx2 avx512]
-    ELEORDERS   element orders (comma)       [4,6,8]  (E4/E6/E8 have explicit
-                schemes; higher orders have no explicit baseline to compare to)
+    ELEORDERS   element orders (comma)       [6,8]  (E6/E8 have explicit
+                schemes; higher orders have no explicit baseline to compare to;
+                JTT6's second derivative is refused at order 4)
     NVARS       field-var counts (comma)     [1]   e.g. NVARS=1,4,12
     JOBS        build parallelism            [nproc]
     TOML        base param file              [scripts/cfd_perf_params.toml]
@@ -46,7 +47,7 @@ USAGE
 
 EXAMPLES
   ./scripts/run_cfd_profile.sh                      # full default sweep
-  VARIANTS="nosimd avx2" ELEORDERS=4,6,8 ./scripts/run_cfd_profile.sh
+  VARIANTS="nosimd avx2" ELEORDERS=6,8 ./scripts/run_cfd_profile.sh
   NVARS=1,4,12 ./scripts/run_cfd_profile.sh         # add the nvar axis
   ELEORDERS=6 ./scripts/run_cfd_profile.sh          # quick single-order check
   # HPC (inside an salloc/sbatch allocation, exclusive node recommended):
@@ -61,7 +62,7 @@ EOF
 [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && { usage; exit 0; }
 
 VARIANTS=${VARIANTS:-"nosimd avx2 avx512"}
-ELEORDERS=${ELEORDERS:-"4,6,8"}
+ELEORDERS=${ELEORDERS:-"6,8"}
 NVARS=${NVARS:-"1"}
 JOBS=${JOBS:-$(nproc)}
 TOML=${TOML:-"$HERE/cfd_perf_params.toml"}

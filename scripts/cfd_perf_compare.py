@@ -46,7 +46,8 @@ ISA_LIBXSMM_TARGET = {"nosimd": "sse", "avx2": "hsw", "avx512": "skx"}
 # Only 4/6/8 have a matching production EXPLICIT scheme (E4/E6/E8, padding 2-4);
 # higher orders fall back to E4 and abort (pw out of range). The compact path
 # itself handles any even order, but this runner is a compact-vs-explicit compare.
-ELEORDERS = [4, 6, 8]
+# Order 4 is left out: the library refuses JTT6's second derivative there.
+ELEORDERS = [6, 8]
 DEFAULT_TOML = REPO_ROOT / "scripts" / "cfd_perf_params.toml"
 DATA_CSV = REPO_ROOT / "scripts" / "cfd_perf_data.csv"
 OUT_DIR = REPO_ROOT / "scripts" / "cfd_perf_plots"

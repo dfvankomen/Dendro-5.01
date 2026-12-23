@@ -1,7 +1,7 @@
 # params used by cfd_perf_compare.py
 # eleorder is overwritten on the command line per run
 
-"eleorder" = 4
+"eleorder" = 6
 
 "deriv_type" = "JTT6"
 "deriv_type_2nd" = "JTT6"
