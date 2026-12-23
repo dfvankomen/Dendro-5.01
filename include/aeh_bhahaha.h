@@ -173,6 +173,14 @@ class AEH_BHaHAHA {
     std::vector<bool> failed_last_find_;
     std::vector<int> failed_last_find_int_;
 
+    // bounds the cost: iterations to converge grow as the factor drops
+    static constexpr double min_cfl_factor_ = 0.2;
+
+    // the relaxation's stability limit drops for spinning or distorted
+    // horizons, so a failed find is tried once more at half the CFL factor
+    int find_with_smaller_steps_(bhahaha_params_and_data_struct& params,
+                                 bhahaha_diagnostics_struct& diags);
+
     // the next guess is then the last center and shape, not a polynomial
     void forget_older_finds_(const int which_horizon) {
         t_m2_[which_horizon] = t_m3_[which_horizon] = -1.0;
@@ -678,6 +686,8 @@ class AEH_BHaHAHA {
     bool horizon_found(unsigned int h) const {
         return h < num_horizons_ && qoi_[h].valid;
     }
+    /// CFL factor the next find of horizon h (< get_num_horizons()) starts from
+    double get_cfl_factor(unsigned int h) const { return bah_cfl_factor_[h]; }
     double get_mean_radius(unsigned int h) const {
         return horizon_found(h) ? qoi_[h].r_mean : -1.0;
     }
