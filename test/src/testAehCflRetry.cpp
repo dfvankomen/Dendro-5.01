@@ -179,6 +179,16 @@ int main(int argc, char** argv) {
             check(aeh.get_cfl_factor(0) == 0.5 * CFL,
                   "smaller CFL factor not kept on every rank");
         }
+        // a sphere the horizon (radius 0.87) does not fit in: both tries fail
+        dendro_aeh::AEH_BHaHAHA small(
+            1, false, {0.0}, {0.0}, {0.0}, 3, {1.0}, {CFL}, {2000}, {1.0e-5},
+            {1.0e-3}, {}, {}, {0.6}, {63}, 32, 64, "./", {},
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+            [](const std::vector<double>& in) { return in; }, grid_limits,
+            domain_limits, /*file_output_freq*/ 0);
+        small.find_horizons(mesh, v.data(), 0, 0.0);
+        check(!small.horizon_found(0), "horizon reported where there is none");
+        check(small.get_cfl_factor(0) == CFL, "factor of a failed find kept");
     }
 
     int failures_g = 0;
