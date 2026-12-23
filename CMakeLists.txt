@@ -942,6 +942,11 @@ if(BUILD_DENDRO_EXAMPLES)
 
   if(WITH_CUDA)
     # cuda GPU tests
+    # DVector as the host compiler builds it: no CUDA source in the executable
+    dendro_add_example(testDvecDevice test/src/testDvecDevice.cpp)
+    set_target_properties(testDvecDevice PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+    add_test(NAME testDvecDevice COMMAND testDvecDevice)
+    set_tests_properties(testDvecDevice PROPERTIES TIMEOUT 300 LABELS gpu)
     add_executable(run_meshgpu_tests ${CMAKE_CURRENT_SOURCE_DIR}/GPU/src/run_meshgpu_tests.cu)
     target_link_libraries(run_meshgpu_tests PRIVATE dendro5) # dendro5_cuda)
     target_include_directories(run_meshgpu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/GPU/include)
