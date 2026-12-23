@@ -46,6 +46,53 @@ inline unsigned int scheme_order_of_accuracy(const std::string &name,
     return 4u;
 }
 
+/// True for the families whose wall rows keep the interior order and can make P
+/// singular. Every other scheme has wall rows of lower order, order 4, or rows
+/// too wide to fit at element order 4, which createMatrix already refuses.
+inline bool wall_rows_keep_order(const std::string &name) {
+    // the banded variants ignore walls and solve on the full padded line
+    if (name.find("Banded") != std::string::npos) return false;
+    for (const char *family : {"JTT", "JTP", "BYUP", "2A6", "BYU_A6"})
+        if (name.rfind(family, 0) == 0) return true;
+    return false;
+}
+
+/// Points of the narrowest block a mesh builds: one element, a wall on one
+/// side, padding on the other. Two walls would need a one-element mesh, which
+/// the Mesh constructor already refuses.
+inline unsigned int narrowest_block_points(unsigned int ele_order) {
+    return 2 * ele_order + 1 - ele_order / 2;
+}
+
+/**
+ * @brief Refuse a compact scheme whose P is singular on the narrowest block.
+ *
+ * Rows of order p for the k-th derivative are exact to degree p + k - 1. On
+ * n < p + k points the polynomial that vanishes at every point has degree n and
+ * a nonzero k-th derivative, which P then maps to zero.
+ *
+ * @throws std::invalid_argument naming the scheme and the lowest element order
+ */
+inline void check_scheme_fits_ele_order(const std::string &name,
+                                        unsigned int deriv_order,
+                                        unsigned int ele_order) {
+    if (!wall_rows_keep_order(name)) return;
+    const unsigned int order  = scheme_order_of_accuracy(name, ele_order);
+    const unsigned int needed = order + deriv_order;
+    if (narrowest_block_points(ele_order) >= needed) return;
+
+    unsigned int min_ele_order = ele_order;
+    while (narrowest_block_points(min_ele_order) < needed) min_ele_order += 2;
+    throw std::invalid_argument(
+        "Derivative scheme '" + name + "' (order " + std::to_string(order) +
+        ", derivative " + std::to_string(deriv_order) + ") needs " +
+        std::to_string(needed) +
+        " points, but a one-element block at a wall has " +
+        std::to_string(narrowest_block_points(ele_order)) +
+        " at element order " + std::to_string(ele_order) +
+        ". Use element order " + std::to_string(min_ele_order) + " or higher.");
+}
+
 // all factory creators take the full parameter set — classes that don't
 // need certain args just ignore them
 using DerivCreatorFn = std::unique_ptr<Derivs> (*)(
@@ -622,6 +669,7 @@ class DerivsFactory {
         auto &reg = get_first_order_registry();
         auto it   = reg.find(name);
         if (it != reg.end()) {
+            check_scheme_fits_ele_order(name, 1, ele_order);
             return it->second(ele_order, inMatrixFilterType, in_mat_coeffs_in,
                               coeffs_in, matrixID);
         }
@@ -636,6 +684,7 @@ class DerivsFactory {
         auto &reg = get_second_order_registry();
         auto it   = reg.find(name);
         if (it != reg.end()) {
+            check_scheme_fits_ele_order(name, 2, ele_order);
             return it->second(ele_order, inMatrixFilterType, in_mat_coeffs_in,
                               coeffs_in, matrixID);
         }
