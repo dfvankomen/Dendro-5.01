@@ -242,6 +242,23 @@ class Mesh {
     std::vector<unsigned int> m_uiZipPlanCgIdx;
     bool m_uiZipPlanBuilt = false;
 
+    /** zipAverage() plan: a row sums weight * unzip value over one node's
+     * copies on this rank. Owned nodes first, then sums for other ranks. */
+    std::vector<unsigned int> m_uiZipAvgCg;       // node of each row
+    std::vector<unsigned int> m_uiZipAvgOff;      // first entry of each row
+    std::vector<DendroIntL> m_uiZipAvgUz;         // unzip index of each entry
+    std::vector<unsigned char> m_uiZipAvgWeight;  // elements sharing an entry
+    std::vector<double> m_uiZipAvgInvCount;       // 1 / copies, owned rows
+    std::vector<unsigned int> m_uiZipAvgRecvRow;  // row of each value received
+    unsigned int m_uiZipAvgNumOwned = 0;
+    /** neighbors of the zipAverage() exchange: rank, first entry, count. */
+    struct ZipAvgPeer {
+        unsigned int rank, begin, count;
+    };
+    std::vector<ZipAvgPeer> m_uiZipAvgSendTo;
+    std::vector<ZipAvgPeer> m_uiZipAvgRecvFrom;
+    bool m_uiZipAvgPlanBuilt = false;
+
     /** unzip plan: per-element hanging face/edge interpolations
      * (id | cnum<<5) and corner re-gathers applied after an e2n gather. */
     std::vector<unsigned int> m_uiUnzipOpOffset;
@@ -720,6 +737,9 @@ class Mesh {
     void buildE2NMap();
 
     void buildZipPlan();
+
+    /** @brief builds the zipAverage() plan; collective over active ranks. */
+    void buildZipAveragePlan();
 
     void buildUnzipPlan();
 
@@ -2288,6 +2308,18 @@ class Mesh {
      * */
     template <typename T>
     void zip(const T *unzippedVec, T *zippedVec);
+
+    /**
+     * @brief zip() with one value per shared point: a node that several blocks
+     * compute gets the mean over the elements that touch it at its owner's
+     * level, on every rank; zip() keeps the owner's value.
+     *
+     * Collective over the active ranks. Ghost nodes are not updated.
+     * @param [in] unzippedVec dof consecutive unzipped variables
+     * @param [out] zippedVec dof consecutive zipped variables
+     */
+    template <typename T>
+    void zipAverage(const T *unzippedVec, T *zippedVec, unsigned int dof = 1);
 
     /**@brief reference zip for testZipExact; not used by the solver. */
     template <typename T>

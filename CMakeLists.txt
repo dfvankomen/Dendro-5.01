@@ -868,6 +868,19 @@ if(BUILD_DENDRO_EXAMPLES)
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
   set_tests_properties(testDerivOnMesh_2rank PROPERTIES TIMEOUT 300
                        LABELS premerge)
+  dendro_add_deriv_test(testZipAverage test/src/testZipAverage.cpp)
+  # grain 1000000 keeps 2 of 3 ranks active
+  foreach(CASE "1;10;1" "2;10;2" "3;1000000;2" "4;10;4")
+    list(GET CASE 0 NP)
+    list(GET CASE 1 GRAIN)
+    list(GET CASE 2 ACT)
+    add_test(NAME testZipAverage_${NP}rank
+             COMMAND ${CMAKE_COMMAND}
+                     "-DCMD=${MPIEXEC_EXECUTABLE};${MPIEXEC_NUMPROC_FLAG};${NP};${MPIEXEC_PREFLAGS};$<TARGET_FILE:testZipAverage>;${MPIEXEC_POSTFLAGS};${GRAIN}"
+                     "-DEXPECT=active ranks: ${ACT} of ${NP}.*testZipAverage np ${NP}: PASS"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
+    set_tests_properties(testZipAverage_${NP}rank PROPERTIES TIMEOUT 300)
+  endforeach()
   dendro_add_deriv_test(testBandedVsXSMM test/src/testBandedVsXSMM.cpp)
   dendro_add_deriv_test(testCCFD test/src/testCCFD.cpp)
   dendro_add_deriv_test(testFusedMixed test/src/testFusedMixed.cpp)
