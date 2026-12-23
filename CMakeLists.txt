@@ -705,7 +705,7 @@ if(BUILD_DENDRO_EXAMPLES)
 
   # Self-checking, no arguments, no MPI, well under a second each.
   foreach(T testBlkAsyncZeroInit testBoundaryConditions testCloneNewSize testDerivSet
-            testExplicitSimd testKOMatrix testKOSign testKOSimd)
+            testExplicitSimd testKOMatrix testKOSign testKOSimd testParamReader)
     add_test(NAME ${T} COMMAND ${T})
     set_tests_properties(${T} PROPERTIES TIMEOUT 120 LABELS unit)
   endforeach()
@@ -935,6 +935,7 @@ if(BUILD_DENDRO_EXAMPLES)
   add_test(NAME testMixedSetTrim COMMAND testMixedSetTrim)
   set_tests_properties(testMixedSetTrim PROPERTIES TIMEOUT 300)
   dendro_add_deriv_test(testKOSign test/src/testKOSign.cpp)
+  dendro_add_deriv_test(testParamReader test/src/testParamReader.cpp)
   dendro_add_deriv_test(testBoundaryConditions test/src/testBoundaryConditions.cpp)
   dendro_add_deriv_test(testKimByu17 test/src/testKimByu17.cpp)
   add_test(NAME testKimByu17 COMMAND testKimByu17)
