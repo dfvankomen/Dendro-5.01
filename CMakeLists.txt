@@ -939,6 +939,8 @@ if(BUILD_DENDRO_EXAMPLES)
   dendro_add_deriv_test(testBoundaryConditions test/src/testBoundaryConditions.cpp)
   dendro_add_deriv_test(testKimByu17 test/src/testKimByu17.cpp)
   add_test(NAME testKimByu17 COMMAND testKimByu17)
+  dendro_add_deriv_test(testSchemeMoments test/src/testSchemeMoments.cpp)
+  add_test(NAME testSchemeMoments COMMAND testSchemeMoments)
   dendro_add_deriv_test(testSchemeFitsEleOrder test/src/testSchemeFitsEleOrder.cpp)
   add_test(NAME testSchemeFitsEleOrder COMMAND testSchemeFitsEleOrder)
   # checkpoint round trip; 8 ranks carry the premerge label

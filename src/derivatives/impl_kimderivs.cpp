@@ -840,11 +840,10 @@ double alpha0 = 0.5770460201292381;
 		};
 
 		// diagonal elements for Q matrix for 1st derivative
-		std::vector<double> Q1DiagInterior{
-			-a3, -a2, -a1, 0.0, a1, a2/4.0, a3
-		};
+                std::vector<double> Q1DiagInterior{-a3, -a2, -a1, 0.0,
+                                                   a1,  a2,  a3};
 
-		// store the entries for matrix creation
+                // store the entries for matrix creation
 		MatrixDiagonalEntries* diagEntries = new
 			MatrixDiagonalEntries{
 				P1DiagInterior, P1DiagBoundary, Q1DiagInterior, Q1DiagBoundary
