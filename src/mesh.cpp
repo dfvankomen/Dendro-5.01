@@ -5064,6 +5064,204 @@ void Mesh::buildZipPlan() {
 }
 #endif
 
+void Mesh::buildZipAveragePlan() {
+    if (m_uiZipAvgPlanBuilt) return;
+    m_uiZipAvgPlanBuilt = true;
+    m_uiZipAvgCg.clear();
+    m_uiZipAvgOff.assign(1, 0u);
+    m_uiZipAvgUz.clear();
+    m_uiZipAvgWeight.clear();
+    m_uiZipAvgInvCount.clear();
+    m_uiZipAvgRecvRow.clear();
+    m_uiZipAvgNumOwned = 0;
+    m_uiZipAvgSendTo.clear();
+    m_uiZipAvgRecvFrom.clear();
+    if (!m_uiIsActive) return;
+
+    const ot::TreeNode *const pNodes = m_uiAllElements.data();
+    const unsigned int eO            = m_uiElementOrder;
+    const unsigned int npE           = m_uiNpE;
+    const unsigned int eOp1          = eO + 1;
+    const unsigned int eOp1Sq        = eOp1 * eOp1;
+
+    // same point, same level: excludes the slots of a hanging face or edge,
+    // which map to a node elsewhere, and copies with another grid spacing
+    auto isCopy = [&](unsigned int e, unsigned int n, unsigned int dg) {
+        const ot::TreeNode &a = pNodes[e];
+        const ot::TreeNode &b = pNodes[dg / npE];
+        const unsigned int m  = dg % npE;
+        if (a.getLevel() != b.getLevel()) return false;
+        const DendroIntL h = 1u << (m_uiMaxDepth - a.getLevel());
+        auto coord         = [&](unsigned int corner, unsigned int idx) {
+            return (DendroIntL)corner * eO + (DendroIntL)idx * h;
+        };
+        return coord(a.getX(), n % eOp1) == coord(b.getX(), m % eOp1) &&
+               coord(a.getY(), (n / eOp1) % eOp1) ==
+                   coord(b.getY(), (m / eOp1) % eOp1) &&
+               coord(a.getZ(), n / eOp1Sq) == coord(b.getZ(), m / eOp1Sq);
+    };
+
+    // every local element's copy of a node on its surface
+    std::vector<std::pair<unsigned int, DendroIntL>> copies;
+    for (const ot::Block &blk : m_uiLocalBlockList) {
+        const ot::TreeNode bn    = blk.getBlockNode();
+        const unsigned int shift = m_uiMaxDepth - blk.getRegularGridLev();
+        const unsigned int pw    = blk.get1DPadWidth();
+        const DendroIntL lx      = blk.getAllocationSzX();
+        const DendroIntL lxly    = lx * blk.getAllocationSzY();
+        for (unsigned int e = blk.getLocalElementBegin();
+             e < blk.getLocalElementEnd(); e++) {
+            const unsigned int ei = (pNodes[e].getX() - bn.getX()) >> shift;
+            const unsigned int ej = (pNodes[e].getY() - bn.getY()) >> shift;
+            const unsigned int ek = (pNodes[e].getZ() - bn.getZ()) >> shift;
+            for (unsigned int n = 0; n < npE; n++) {
+                const unsigned int i = n % eOp1, j = (n / eOp1) % eOp1,
+                                   k = n / eOp1Sq;
+                if (i % eO && j % eO && k % eO) continue;
+                if (!isCopy(e, n, m_uiE2NMapping_DG[e * npE + n])) continue;
+                copies.emplace_back(
+                    m_uiE2NMapping_CG[e * npE + n],
+                    blk.getOffset() + (ek * eO + k + pw) * lxly +
+                        (ej * eO + j + pw) * lx + (ei * eO + i + pw));
+            }
+        }
+    }
+    std::sort(copies.begin(), copies.end());
+
+    // merge the copies one block holds; one group per node
+    struct Group {
+        unsigned int cg, begin, end, count;
+    };
+    std::vector<Group> groups;
+    std::vector<DendroIntL> uz;
+    std::vector<unsigned char> weight;
+    for (size_t c = 0; c < copies.size(); c++) {
+        const bool newNode =
+            groups.empty() || groups.back().cg != copies[c].first;
+        if (newNode)
+            groups.push_back({copies[c].first, (unsigned int)uz.size(),
+                              (unsigned int)uz.size(), 0u});
+        if (newNode || uz.back() != copies[c].second) {
+            uz.push_back(copies[c].second);
+            weight.push_back(0);
+        }
+        weight.back()++;
+        groups.back().count++;
+        groups.back().end = (unsigned int)uz.size();
+    }
+    std::vector<unsigned int> groupOf(m_uiNumActualNodes, UINT_MAX);
+    for (size_t g = 0; g < groups.size(); g++) groupOf[groups[g].cg] = g;
+
+    // partial sums of ghost nodes go back along the ghost exchange: a node is
+    // named by its position in the list the two ranks share
+    std::vector<unsigned int> outGroup;
+    std::vector<unsigned int> outMsg;  // (position, count) pairs
+    std::vector<char> sent(groups.size(), 0);
+    for (unsigned int p : m_uiRecvProcList) {
+        const unsigned int begin = outGroup.size();
+        for (unsigned int k = 0; k < m_uiRecvNodeCount[p]; k++) {
+            const unsigned int g =
+                groupOf[m_uiScatterMapActualNodeRecv[m_uiRecvNodeOffset[p] +
+                                                     k]];
+            if (g == UINT_MAX) continue;
+            sent[g] = 1;
+            outGroup.push_back(g);
+            outMsg.push_back(k);
+            outMsg.push_back(groups[g].count);
+        }
+        m_uiZipAvgSendTo.push_back(
+            {p, begin, (unsigned int)outGroup.size() - begin});
+    }
+    for (size_t g = 0; g < groups.size(); g++) {
+        const bool owned = groups[g].cg >= m_uiNodeLocalBegin &&
+                           groups[g].cg < m_uiNodeLocalEnd;
+        if (owned == (bool)sent[g]) {
+            std::cerr << "[Mesh::buildZipAveragePlan] rank " << m_uiActiveRank
+                      << ": node " << groups[g].cg
+                      << " has no single owner in the ghost exchange"
+                      << std::endl;
+            MPI_Abort(m_uiCommActive, 1);
+        }
+    }
+
+    const size_t nSend = m_uiRecvProcList.size();
+    const size_t nRecv = m_uiSendProcList.size();
+    std::vector<MPI_Request> req(nSend + nRecv);
+    std::vector<unsigned int> inCount(nRecv);
+    for (size_t r = 0; r < nRecv; r++)
+        par::Mpi_Irecv(&inCount[r], 1, m_uiSendProcList[r], m_uiCommTag,
+                       m_uiCommActive, &req[r]);
+    for (size_t s = 0; s < nSend; s++)
+        par::Mpi_Isend(&m_uiZipAvgSendTo[s].count, 1, m_uiZipAvgSendTo[s].rank,
+                       m_uiCommTag, m_uiCommActive, &req[nRecv + s]);
+    MPI_Waitall((int)req.size(), req.data(), MPI_STATUSES_IGNORE);
+    m_uiCommTag++;
+
+    unsigned int nIn = 0;
+    for (size_t r = 0; r < nRecv; r++) {
+        m_uiZipAvgRecvFrom.push_back({m_uiSendProcList[r], nIn, inCount[r]});
+        nIn += inCount[r];
+    }
+    std::vector<unsigned int> inMsg(2 * (size_t)nIn);
+    for (size_t r = 0; r < nRecv; r++)
+        par::Mpi_Irecv(inMsg.data() + 2 * (size_t)m_uiZipAvgRecvFrom[r].begin,
+                       2 * inCount[r], m_uiSendProcList[r], m_uiCommTag,
+                       m_uiCommActive, &req[r]);
+    for (size_t s = 0; s < nSend; s++)
+        par::Mpi_Isend(outMsg.data() + 2 * (size_t)m_uiZipAvgSendTo[s].begin,
+                       2 * m_uiZipAvgSendTo[s].count, m_uiZipAvgSendTo[s].rank,
+                       m_uiCommTag, m_uiCommActive, &req[nRecv + s]);
+    MPI_Waitall((int)req.size(), req.data(), MPI_STATUSES_IGNORE);
+    m_uiCommTag++;
+
+    // copies held by other ranks, per owned group
+    std::vector<unsigned int> remote(groups.size(), 0);
+    std::vector<unsigned int> inGroup(nIn);
+    for (const ZipAvgPeer &p : m_uiZipAvgRecvFrom)
+        for (unsigned int q = p.begin; q < p.begin + p.count; q++) {
+            const unsigned int node =
+                m_uiScatterMapActualNodeSend[m_uiSendNodeOffset[p.rank] +
+                                             inMsg[2 * (size_t)q]];
+            inGroup[q] = groupOf[node];
+            if (inGroup[q] == UINT_MAX) {
+                std::cerr << "[Mesh::buildZipAveragePlan] rank "
+                          << m_uiActiveRank << ": node " << node
+                          << " averaged by rank " << p.rank
+                          << " has no copy on its owner" << std::endl;
+                MPI_Abort(m_uiCommActive, 1);
+            }
+            remote[inGroup[q]] += inMsg[2 * (size_t)q + 1];
+        }
+
+    auto addRow = [&](unsigned int g) {
+        m_uiZipAvgCg.push_back(groups[g].cg);
+        m_uiZipAvgUz.insert(m_uiZipAvgUz.end(), uz.begin() + groups[g].begin,
+                            uz.begin() + groups[g].end);
+        m_uiZipAvgWeight.insert(m_uiZipAvgWeight.end(),
+                                weight.begin() + groups[g].begin,
+                                weight.begin() + groups[g].end);
+        m_uiZipAvgOff.push_back((unsigned int)m_uiZipAvgUz.size());
+    };
+    std::vector<unsigned int> rowOf(groups.size(), UINT_MAX);
+    for (size_t g = 0; g < groups.size(); g++) {
+        if (sent[g]) continue;
+        // one block holds every copy: zip() already has the value
+        if (remote[g] == 0 && groups[g].end - groups[g].begin < 2) continue;
+        rowOf[g] = m_uiZipAvgCg.size();
+        addRow(g);
+        m_uiZipAvgInvCount.push_back(1.0 / (groups[g].count + remote[g]));
+    }
+    m_uiZipAvgNumOwned = m_uiZipAvgCg.size();
+    for (unsigned int g : outGroup) addRow(g);
+    m_uiZipAvgRecvRow.resize(nIn);
+    for (unsigned int q = 0; q < nIn; q++)
+        m_uiZipAvgRecvRow[q] = rowOf[inGroup[q]];
+
+    auto noEntries = [](const ZipAvgPeer &p) { return p.count == 0; };
+    for (auto *v : {&m_uiZipAvgSendTo, &m_uiZipAvgRecvFrom})
+        v->erase(std::remove_if(v->begin(), v->end(), noEntries), v->end());
+}
+
 void Mesh::buildFEM_E2N() {
     // todo we don't need to build the full e2n mapping only for the partition
     // boundary and R1 ghost elements.
@@ -10147,6 +10345,7 @@ void Mesh::performBlocksSetup(unsigned int cLev, unsigned int *tag,
     m_uiLocalBlockList.clear();
 
     // blocks change here (LTS rebuilds in place), so drop the zip/unzip plans
+    m_uiZipAvgPlanBuilt = false;
 #if defined(DENDRO_ZIP_PLAN)
     m_uiZipPlanBuilt = false;
     m_uiZipPlanUzIdx.clear();

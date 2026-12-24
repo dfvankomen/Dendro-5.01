@@ -4955,6 +4955,64 @@ void Mesh::zip(const T* unzippedVec, T* zippedVec) {
 #endif
 }
 
+template <typename T>
+void Mesh::zipAverage(const T* unzippedVec, T* zippedVec, unsigned int dof) {
+    if (!m_uiIsActive) return;
+    if (!m_uiZipAvgPlanBuilt) buildZipAveragePlan();
+
+    for (unsigned int v = 0; v < dof; v++)
+        zip(unzippedVec + v * m_uiUnZippedVecSz,
+            zippedVec + v * m_uiNumActualNodes);
+
+    const size_t nRows  = m_uiZipAvgCg.size();
+    const size_t nOwned = m_uiZipAvgNumOwned;
+    const size_t nRecv  = m_uiZipAvgRecvRow.size();
+    std::vector<T> sums(nRows * dof), recvB(nRecv * dof);
+
+#ifdef DENDRO_HYBRID_OMP
+#pragma omp parallel for schedule(static)
+#endif
+    for (unsigned int v = 0; v < dof; v++) {
+        const T* const uz = unzippedVec + v * m_uiUnZippedVecSz;
+        for (size_t r = 0; r < nRows; r++) {
+            T s = 0;
+            for (unsigned int q = m_uiZipAvgOff[r]; q < m_uiZipAvgOff[r + 1];
+                 q++)
+                s += (T)m_uiZipAvgWeight[q] * uz[m_uiZipAvgUz[q]];
+            // owned rows by variable; outgoing rows by row, so that each
+            // neighbor's values are contiguous
+            if (r < nOwned)
+                sums[v * nOwned + r] = s;
+            else
+                sums[r * dof + v] = s;
+        }
+    }
+
+    std::vector<MPI_Request> req(m_uiZipAvgRecvFrom.size() +
+                                 m_uiZipAvgSendTo.size());
+    size_t nReq = 0;
+    for (const ZipAvgPeer& p : m_uiZipAvgRecvFrom)
+        par::Mpi_Irecv(recvB.data() + (size_t)p.begin * dof, p.count * dof,
+                       p.rank, m_uiCommTag, m_uiCommActive, &req[nReq++]);
+    for (const ZipAvgPeer& p : m_uiZipAvgSendTo)
+        par::Mpi_Isend(sums.data() + (nOwned + p.begin) * dof, p.count * dof,
+                       p.rank, m_uiCommTag, m_uiCommActive, &req[nReq++]);
+    m_uiCommTag++;
+    MPI_Waitall((int)nReq, req.data(), MPI_STATUSES_IGNORE);
+
+#ifdef DENDRO_HYBRID_OMP
+#pragma omp parallel for schedule(static)
+#endif
+    for (unsigned int v = 0; v < dof; v++) {
+        T* const s   = sums.data() + v * nOwned;
+        T* const out = zippedVec + v * m_uiNumActualNodes;
+        for (size_t k = 0; k < nRecv; k++)
+            s[m_uiZipAvgRecvRow[k]] += recvB[k * dof + v];
+        for (size_t r = 0; r < nOwned; r++)
+            out[m_uiZipAvgCg[r]] = s[r] * (T)m_uiZipAvgInvCount[r];
+    }
+}
+
 // Pre-optimization zip, kept as the reference for testZipExact.
 template <typename T>
 void Mesh::zip_ref(const T* unzippedVec, T* zippedVec) {

@@ -225,6 +225,11 @@ class Ctx {
      */
     bool m_uiIsETSSynced                             = true;
 
+    /**@brief: zip() averages the points blocks share (Mesh::zipAverage).
+     * TODO(David): experiment (2026-12-23); at merge make it the default for
+     * compact schemes if the long binary run adopts it, else delete. */
+    bool m_uiZipAverage                              = false;
+
     /**@brief: weight function to perform advanced weighted partitioning. */
     unsigned int (*m_getWeight)(const ot::TreeNode*) = NULL;
 
@@ -252,6 +257,9 @@ class Ctx {
         m_uiIsETSSynced = false;
         return;
     }
+
+    /**@brief: average the points blocks share in zip() (default off). */
+    void set_zip_average(bool on) { m_uiZipAverage = on; }
 
     /**@biref: set the weighted partition function.*/
     void set_wpart_function(unsigned int (*getWeight)(const ot::TreeNode*)) {
@@ -942,9 +950,12 @@ void Ctx<DerivedCtx, T, I>::zip(ot::DVector<T, I>& in, ot::DVector<T, I>& out) {
     m_uiCtxpt[CTXPROFILE::ZIP].start();
 #endif
     if (in.get_loc() == ot::DVEC_LOC::HOST) {
-        for (unsigned int j = 0; j < dof; j++)
-            m_uiMesh->zip(in_ptr + j * sz_per_dof_uzip,
-                          out_ptr + j * sz_per_dof_zip);
+        if (m_uiZipAverage)
+            m_uiMesh->zipAverage(in_ptr, out_ptr, dof);
+        else
+            for (unsigned int j = 0; j < dof; j++)
+                m_uiMesh->zip(in_ptr + j * sz_per_dof_uzip,
+                              out_ptr + j * sz_per_dof_zip);
 
     } else if (in.get_loc() == ot::DVEC_LOC::DEVICE) {
 #ifdef __CUDACC__
