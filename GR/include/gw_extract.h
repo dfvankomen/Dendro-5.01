@@ -205,14 +205,21 @@ void extractFarFieldPsi4(const ot::Mesh* mesh, const T** cVar,
                     config.radii[k] * cos(LEBEDEV_THETA[pts]);
             }
 
-            // interpolate each hemisphere in the frame that is smooth there,
-            // then turn the values back to the (r, theta, phi) frame
+            // interpolate each hemisphere in its smooth frame, then turn back;
+            // the equator takes the mean of both, or modes lose mirror symmetry
+            const auto onEquator = [&](unsigned int pts) {
+                return std::abs(domain_coords[3 * pts + 2]) <
+                       1e-9 * config.radii[k];
+            };
             validIndex.clear();
+            psi4_real.assign(numPts, 0.0);
+            psi4_imag.assign(numPts, 0.0);
             for (const bool isNorth : {true, false}) {
                 std::vector<unsigned int> points, valid;
                 std::vector<double> coords;
                 for (unsigned int pts = 0; pts < numPts; pts++) {
-                    if ((domain_coords[3 * pts + 2] >= 0.0) != isNorth)
+                    if (!onEquator(pts) &&
+                        (domain_coords[3 * pts + 2] >= 0.0) != isNorth)
                         continue;
                     points.push_back(pts);
                     coords.insert(coords.end(), &domain_coords[3 * pts],
@@ -232,9 +239,10 @@ void extractFarFieldPsi4(const ot::Mesh* mesh, const T** cVar,
                     const DendroComplex psi4 =
                         DendroComplex(value[0][v], value[1][v]) *
                         std::polar(1.0, (isNorth ? 2 : -2) * LEBEDEV_PHI[pts]);
-                    psi4_real[pts] = psi4.real();
-                    psi4_imag[pts] = psi4.imag();
-                    validIndex.push_back(pts);
+                    const double weight = onEquator(pts) ? 0.5 : 1.0;
+                    psi4_real[pts] += weight * psi4.real();
+                    psi4_imag[pts] += weight * psi4.imag();
+                    if (isNorth || !onEquator(pts)) validIndex.push_back(pts);
                 }
             }
 
