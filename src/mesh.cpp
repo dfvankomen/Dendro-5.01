@@ -5011,8 +5011,11 @@ void Mesh::buildZipPlan() {
     n_pts *= (size_t)npE;
     m_uiZipPlanUzIdx.reserve(n_pts);
     m_uiZipPlanCgIdx.reserve(n_pts);
+    m_uiZipPlanBlkBegin.clear();
+    m_uiZipPlanBlkBegin.reserve(n_blocks + 1);
 
     for (size_t blk = 0; blk < n_blocks; blk++) {
+        m_uiZipPlanBlkBegin.push_back(m_uiZipPlanUzIdx.size());
         const ot::TreeNode blkNode   = blkList[blk].getBlockNode();
         const unsigned int regLev    = blkList[blk].getRegularGridLev();
         const unsigned int lx        = blkList[blk].getAllocationSzX();
@@ -5055,6 +5058,7 @@ void Mesh::buildZipPlan() {
             }
         }
     }
+    m_uiZipPlanBlkBegin.push_back(m_uiZipPlanUzIdx.size());
     m_uiZipPlanUzIdx.shrink_to_fit();
     m_uiZipPlanCgIdx.shrink_to_fit();
 }

@@ -243,6 +243,8 @@ class Mesh {
     /** zip() plan: (unzip, CG) index of every locally owned node. */
     std::vector<DendroIntL> m_uiZipPlanUzIdx;
     std::vector<unsigned int> m_uiZipPlanCgIdx;
+    // first plan entry of each local block, plus the end
+    std::vector<size_t> m_uiZipPlanBlkBegin;
     bool m_uiZipPlanBuilt = false;
 
 #ifdef DENDRO_UNZIP_CENTERED_FILL
@@ -2341,6 +2343,25 @@ class Mesh {
      * */
     template <typename T>
     void zip(const T *unzippedVec, T *zippedVec);
+
+#if defined(DENDRO_ZIP_PLAN)
+    /**@brief builds the zip plan if needed; call before a threaded
+     * zipBlockPlan. */
+    void prepareZipBlocks() { buildZipPlan(); }
+
+    /**@brief the nodes one block owns, in zip order.
+     * @param[in] blk: local block index.
+     * @param[out] uz: their indices in the unzipped vector.
+     * @param[out] cg: their indices in the zipped vector.
+     * @return number of nodes. */
+    size_t zipBlockPlan(size_t blk, const DendroIntL *&uz,
+                        const unsigned int *&cg) const {
+        const size_t begin = m_uiZipPlanBlkBegin[blk];
+        uz                 = m_uiZipPlanUzIdx.data() + begin;
+        cg                 = m_uiZipPlanCgIdx.data() + begin;
+        return m_uiZipPlanBlkBegin[blk + 1] - begin;
+    }
+#endif
 
     /**@brief reference zip for testZipExact; not used by the solver. */
     template <typename T>

@@ -309,6 +309,10 @@ class ETS {
     /**@brief: run all stages of one step of size dt from m_uiEVar. */
     void stage_loop(double current_t, double dt);
 
+    /**@brief: offers the step to the context's rk_step_in_rhs; false if the
+     * scheme does not fit or the context declines. */
+    bool step_in_rhs(double current_t, double dt);
+
     /**@brief: m_uiEVar += dt * sum_k b_k k_k (with post_timestep). */
     void final_combine(double dt);
 
@@ -636,8 +640,10 @@ void ETS<T, Ctx>::evolve() {
     if (m_uiErrCtrl != ETSErrCtrl::OFF) {
         evolve_embedded(current_t, dt);
     } else if (pMesh->isActive()) {
-        stage_loop(current_t, dt);
-        final_combine(dt);
+        if (!step_in_rhs(current_t, dt)) {
+            stage_loop(current_t, dt);
+            final_combine(dt);
+        }
     } else {
         m_uiAppCtx->post_timestep(m_uiEVar);
     }
@@ -704,6 +710,22 @@ void ETS<T, Ctx>::stage_loop(double current_t, double dt) {
             m_uiCtxpt[ETSPROFILE::STAGE_0 + stage].stop();
 #endif
     }
+}
+
+template <typename T, typename Ctx>
+bool ETS<T, Ctx>::step_in_rhs(double current_t, double dt) {
+    const unsigned int ns = m_uiNumStages;
+    if (ns < 2 || ns > ETS_MAX_STAGES) return false;
+    T a[ETS_MAX_STAGES], b[ETS_MAX_STAGES], t[ETS_MAX_STAGES];
+    for (unsigned int s = 0; s < ns; s++) {
+        for (unsigned int p = 0; p + 1 < s; p++)
+            if (m_uiAij[s * ns + p] != 0.0) return false;
+        a[s] = s ? m_uiAij[s * ns + s - 1] * dt : 0.0;
+        b[s] = m_uiBi[s] * dt;
+        t[s] = current_t + m_uiCi[s] * dt;
+    }
+    return m_uiAppCtx->rk_step_in_rhs(ns, a, b, t, m_uiEVar, m_uiEVecTmp[0],
+                                      m_uiStVec[0]);
 }
 
 template <typename T, typename Ctx>

@@ -401,6 +401,24 @@ class Ctx {
         return asLeaf().post_timestep(y);
     }
 
+    /**@brief: one whole step with the RK update done inside the RHS, for schemes
+     * where stage s reads only stage s-1.
+     * @param[in] ns: number of stages.
+     * @param[in] a: a[s] = dt * A[s][s-1], a[0] = 0.
+     * @param[in] b: dt * weights.
+     * @param[in] t: stage times.
+     * @param[in,out] y: evolution variables.
+     * @param[out] stage: stage input, scratch.
+     * @param[out] sum: running solution, scratch.
+     * @return false if the context does not do this; nothing is changed then.
+     * If true, the per-stage hooks (pre_stage, rhs, post_stage, rk_stage_input,
+     * rk_combine, post_timestep) were not called for this step. */
+    bool rk_step_in_rhs(unsigned int ns, const T* a, const T* b, const T* t,
+                        ot::DVector<T, I>& y, ot::DVector<T, I>& stage,
+                        ot::DVector<T, I>& sum) {
+        return false;
+    }
+
     /**@brief: function execute after each step*/
     bool is_remesh() { return asLeaf().is_remesh(); };
 
