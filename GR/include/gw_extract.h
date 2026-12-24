@@ -48,8 +48,76 @@ inline unsigned int swshTableIndex(unsigned int l, unsigned int m_shifted) {
 }
 
 /**
+ * @brief exp(2 i phi) of a point, and 1 on the z axis, where phi has no value.
+ */
+inline DendroComplex axisPhase(double x, double y) {
+    const double rho = std::hypot(x, y);
+    if (rho < 1e-6) return DendroComplex(1.0, 0.0);
+    const DendroComplex e(x / rho, y / rho);
+    return e * e;
+}
+
+/**
+ * @brief Psi4 in frames that do not turn with phi, one for each pole.
+ *
+ * Psi4 is computed in the (r, theta, phi) frame, which turns with phi, so it
+ * jumps across the z axis and interpolates there at second order only. Its
+ * product with exp(-2 i phi) is smooth away from the south pole, and with
+ * exp(+2 i phi) away from the north pole, up to the small part of the tetrad's
+ * turn that comes from the metric's own distortion of angles.
+ *
+ * @param real, imag Psi4 with its ghost nodes filled. Nodes on the z axis must
+ * hold the value of the phi = 0 frame.
+ * @param[out] north, south real and imaginary parts, set on the nodes that
+ * interpolation on the local elements reads.
+ */
+template <typename T>
+void poleSmoothPsi4(const ot::Mesh* mesh, const T* real, const T* imag,
+                    const GWExtractionConfig& config,
+                    std::vector<T> (&north)[2], std::vector<T> (&south)[2]) {
+    const unsigned int nPe      = mesh->getNumNodesPerElement();
+    const double order          = mesh->getElementOrder();
+    const unsigned int* cg      = mesh->getE2NMapping().data();
+    const unsigned int* dg      = mesh->getE2NMapping_DG().data();
+    const ot::TreeNode* octants = mesh->getAllElements().data();
+    const size_t dof            = mesh->getDegOfFreedom();
+
+    double scale[2];
+    for (unsigned int d = 0; d < 2; d++)
+        scale[d] = (config.compd_max[d] - config.compd_min[d]) /
+                   (config.octree_max[d] - config.octree_min[d]);
+    for (unsigned int c = 0; c < 2; c++) {
+        north[c].assign(dof, T(0));
+        south[c].assign(dof, T(0));
+    }
+
+    for (size_t n = (size_t)mesh->getElementLocalBegin() * nPe;
+         n < (size_t)mesh->getElementLocalEnd() * nPe; n++) {
+        unsigned int owner, i, j, k;
+        mesh->dg2eijk(dg[n], owner, i, j, k);
+        const double h =
+            (1u << (m_uiMaxDepth - octants[owner].getLevel())) / order;
+        const double x =
+            config.compd_min[0] +
+            scale[0] * (octants[owner].getX() + i * h - config.octree_min[0]);
+        const double y =
+            config.compd_min[1] +
+            scale[1] * (octants[owner].getY() + j * h - config.octree_min[1]);
+        const DendroComplex e = axisPhase(x, y);
+        const DendroComplex psi4(real[cg[n]], imag[cg[n]]);
+        const DendroComplex up = psi4 * std::conj(e), down = psi4 * e;
+        north[0][cg[n]] = up.real();
+        north[1][cg[n]] = up.imag();
+        south[0][cg[n]] = down.real();
+        south[1][cg[n]] = down.imag();
+    }
+}
+
+/**
  * @brief Extract far-field Psi4 at extraction spheres and decompose into
  *        spin-weighted spherical harmonic modes.
+ *
+ * Nodes on the z axis must hold Psi4 of the phi = 0 frame (poleSmoothPsi4).
  *
  * @param mesh Active mesh.
  * @param cVar Constraint variable array (indexed by constraint enum).
@@ -108,6 +176,10 @@ void extractFarFieldPsi4(const ot::Mesh* mesh, const T** cVar,
         std::vector<double> psi4_imag(numPts);
         std::vector<unsigned int> validIndex;
 
+        std::vector<T> north[2], south[2];
+        poleSmoothPsi4(mesh, cVar[config.psi4_real_idx],
+                       cVar[config.psi4_imag_idx], config, north, south);
+
         // domain bounds for interpolation
         Point grid_limits[2];
         Point domain_limits[2];
@@ -133,19 +205,38 @@ void extractFarFieldPsi4(const ot::Mesh* mesh, const T** cVar,
                     config.radii[k] * cos(LEBEDEV_THETA[pts]);
             }
 
-            // interpolate Psi4 real part to sphere
+            // interpolate each hemisphere in the frame that is smooth there,
+            // then turn the values back to the (r, theta, phi) frame
             validIndex.clear();
-            ot::da::interpolateToCoords(
-                mesh, cVar[config.psi4_real_idx],
-                domain_coords.data(), domain_coords.size(), grid_limits,
-                domain_limits, &(*(psi4_real.begin())), validIndex);
-
-            // interpolate Psi4 imaginary part to sphere
-            validIndex.clear();
-            ot::da::interpolateToCoords(
-                mesh, cVar[config.psi4_imag_idx],
-                domain_coords.data(), domain_coords.size(), grid_limits,
-                domain_limits, &(*(psi4_imag.begin())), validIndex);
+            for (const bool isNorth : {true, false}) {
+                std::vector<unsigned int> points, valid;
+                std::vector<double> coords;
+                for (unsigned int pts = 0; pts < numPts; pts++) {
+                    if ((domain_coords[3 * pts + 2] >= 0.0) != isNorth)
+                        continue;
+                    points.push_back(pts);
+                    coords.insert(coords.end(), &domain_coords[3 * pts],
+                                  &domain_coords[3 * pts] + 3);
+                }
+                std::vector<double> value[2];
+                for (unsigned int c = 0; c < 2; c++) {
+                    value[c].resize(points.size());
+                    valid.clear();
+                    ot::da::interpolateToCoords(
+                        mesh, (isNorth ? north : south)[c].data(),
+                        coords.data(), coords.size(), grid_limits,
+                        domain_limits, value[c].data(), valid);
+                }
+                for (const unsigned int v : valid) {
+                    const unsigned int pts = points[v];
+                    const DendroComplex psi4 =
+                        DendroComplex(value[0][v], value[1][v]) *
+                        std::polar(1.0, (isNorth ? 2 : -2) * LEBEDEV_PHI[pts]);
+                    psi4_real[pts] = psi4.real();
+                    psi4_imag[pts] = psi4.imag();
+                    validIndex.push_back(pts);
+                }
+            }
 
             // accumulate L2 norms
             for (unsigned int index = 0; index < validIndex.size(); index++) {
