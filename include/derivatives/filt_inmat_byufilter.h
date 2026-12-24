@@ -28,9 +28,10 @@ inline MatrixDiagonalEntries* create_BYUT4_filter_diagonals(
     // P (your R) matrix: tridiagonal interior, simple boundary rows
     std::vector<double> RDiagInterior{alpha, 1.0, alpha};
     std::vector<std::vector<double>> RDiagBoundary{
-        {1.0, alpha, 0.0},     // i = 0
-        {alpha, 1.0, alpha},   // i = 1
-        {0.0, alpha, 1.0}      // i = 2  (keeps shape consistent with BYUT6/8)
+        {1.0, alpha, 0.0},    // i = 0
+        {alpha, 1.0, alpha},  // i = 1
+        {0.0, alpha, 1.0,
+         alpha}  // i = 2  (keeps shape consistent with BYUT6/8)
     };
 
     // Q (your S) matrix: 5-wide interior
