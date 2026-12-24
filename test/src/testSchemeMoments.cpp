@@ -1,8 +1,9 @@
 /**
  * @brief First derivatives that must be exact for low polynomials are.
  * Oracle: the derivative of 1 is 0, of x is 1, of x^2 is 2x, at every point of
- * a block away from the domain walls. Catches a coefficient missing from, or
- * scaled in, one row of a compact scheme or of its in-matrix filter.
+ * one x line of a block, away from the domain walls. Catches a coefficient
+ * missing from, or scaled in, one row of a compact scheme or of its in-matrix
+ * filter.
  */
 #include <algorithm>
 #include <cmath>
@@ -47,7 +48,7 @@ double worstError(const Case& c) {
 
 int main() {
     dendroderivs::initialize_derivatives();
-    // the KIMBYU coefficients are optimized numbers, good to about 1e-9
+    // the KIMBYU coefficients are optimized, not exact, hence the 1e-4 limit
     const std::vector<Case> cases = {
         {"E6Matrix", "none", {}, 1e-11},
         {"E6Matrix", "BYUT4", {0.4}, 1e-11},
