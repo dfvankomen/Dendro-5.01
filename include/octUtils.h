@@ -139,15 +139,27 @@ void enforceSiblingsAreNotPartitioned(std::vector<ot::TreeNode>& in,
  * @param [out] d_min min depth of the given octree
  * @param [out] d_max max depth of the given octree
  * @param [out] blockList finite sequence of blocks.
+ * @param [in] mirrorZSplitters NULL for the default rule. Otherwise the first
+ * and last octant of every active rank, and a block is a largest node of
+ * same-level local octants whose image across z = 0 also lies on one rank, so
+ * that the blocks of a mirror-symmetric mesh are mirror-symmetric for any
+ * partition. Empty means one rank.
  * */
 
-void octree2BlockDecomposition(std::vector<ot::TreeNode>& pNodes,
-                               std::vector<ot::Block>& blockList,
-                               unsigned int maxDepth, unsigned int& d_min,
-                               unsigned int& d_max, DendroIntL localBegin,
-                               DendroIntL localEnd, unsigned int eleOrder,
-                               unsigned int coarsetLev = 0,
-                               unsigned int* tag = NULL, unsigned int tsz = 0);
+void octree2BlockDecomposition(
+    std::vector<ot::TreeNode>& pNodes, std::vector<ot::Block>& blockList,
+    unsigned int maxDepth, unsigned int& d_min, unsigned int& d_max,
+    DendroIntL localBegin, DendroIntL localEnd, unsigned int eleOrder,
+    unsigned int coarsetLev = 0, unsigned int* tag = NULL, unsigned int tsz = 0,
+    const std::vector<ot::TreeNode>* mirrorZSplitters = NULL);
+
+/**
+ * @brief Selects the mirror rule of octree2BlockDecomposition for every mesh
+ * built afterwards (off by default). Experimental switch, owner dfvankomen:
+ * it becomes the default or is removed once the mirror rule is decided.
+ * */
+void setOctree2BlockMirrorZ(bool on);
+bool octree2BlockMirrorZ();
 
 /**
  * @author Milinda Fernando
