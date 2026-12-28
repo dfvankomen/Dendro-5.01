@@ -143,7 +143,7 @@ void enforceSiblingsAreNotPartitioned(std::vector<ot::TreeNode>& in,
  * and last octant of every active rank, and a block is a largest node of
  * same-level local octants whose image across z = 0 also lies on one rank, so
  * that the blocks of a mirror-symmetric mesh are mirror-symmetric for any
- * partition. Empty means one rank.
+ * partition. Empty means one rank. Tags are compared within a node only.
  * */
 
 void octree2BlockDecomposition(

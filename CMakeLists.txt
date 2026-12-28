@@ -845,7 +845,6 @@ if(BUILD_DENDRO_EXAMPLES)
            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
                    ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testOctUtilsEdges>
                    ${MPIEXEC_POSTFLAGS})
-  # Oracle and catch: see the file header.
   dendro_add_example(testOctree2BlockMirror test/src/testOctree2BlockMirror.cpp)
   add_test(NAME testOctree2BlockMirror COMMAND testOctree2BlockMirror)
   dendro_add_example(testETSErrorControl test/src/testETSErrorControl.cpp)

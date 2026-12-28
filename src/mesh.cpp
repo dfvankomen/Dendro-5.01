@@ -10378,9 +10378,9 @@ void Mesh::performBlocksSetup(unsigned int cLev, unsigned int *tag,
     // sorted otherwise this will chnage the order of elements in
     // m_uiAllElements.
     assert(seq::test::isUniqueAndSorted(m_uiAllElements));
-    // with one active rank the splitters are empty, which the mirror rule reads
-    // as one rank
-    assert(m_uiLocalSplitterElements.empty() ||
+    // the mirror rule reads the splitters as the first and last local octant of
+    // each active rank
+    assert(!octree2BlockMirrorZ() || m_uiLocalSplitterElements.empty() ||
            m_uiLocalSplitterElements[2 * m_uiActiveRank] ==
                m_uiAllElements[m_uiElementLocalBegin]);
     octree2BlockDecomposition(

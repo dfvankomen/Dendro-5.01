@@ -683,8 +683,9 @@ static bool isMirrorZBlock(const std::vector<ot::TreeNode>& pNodes,
             return false;
     }
     // same-level octants fill node when there are 2^(dim * span) of them
-    if ((nEnd - nBegin) !=
-        (((DendroIntL)1) << (m_uiDim * (lev - node.getLevel()))))
+    if (m_uiDim * (lev - node.getLevel()) >= 63 ||
+        (nEnd - nBegin) !=
+            (((DendroIntL)1) << (m_uiDim * (lev - node.getLevel()))))
         return false;
     const unsigned int side = 1u << (maxDepth - node.getLevel());
     const ot::TreeNode image(node.minX(), node.minY(),

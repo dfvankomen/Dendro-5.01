@@ -2,7 +2,8 @@
 // at random places, the mirror rule's blocks (all ranks together) map onto
 // themselves under the mirror and cover each local octant once; the default
 // rule must fail the mirror check for some cut (fixture check). An octree that
-// is not symmetric must still get valid blocks. Usage: testOctree2BlockMirror
+// is not symmetric must still get valid blocks. Catches blocks that differ
+// across z = 0 (different compact line lengths at mirror points).
 #include <mpi.h>
 
 #include <algorithm>
