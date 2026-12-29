@@ -1350,6 +1350,13 @@ int AEH_BHaHAHA::create_checkpoint(const ot::Mesh* mesh,
     if (rankActive == procUse) {
         nlohmann::json checkPoint;
 
+        // zero where the factor was never halved: a restart then takes its own
+        // parameter
+        std::vector<double> halved_cfl(num_horizons_, 0.0);
+        for (unsigned int h = 0; h < num_horizons_; ++h)
+            if (bah_cfl_factor_[h] < bah_cfl_factor_param_[h])
+                halved_cfl[h] = bah_cfl_factor_[h];
+
         // make sure the n_horizons is achieved
         checkPoint["N_HORIZONS"]       = num_horizons_;
         checkPoint["IS_BBH"]           = is_bbh_;
@@ -1377,7 +1384,7 @@ int AEH_BHaHAHA::create_checkpoint(const ot::Mesh* mesh,
         checkPoint["PREV_HORIZON_M2"]  = b91_encode(prev_horizon_m2_);
         checkPoint["PREV_HORIZON_M3"]  = b91_encode(prev_horizon_m3_);
         checkPoint["AREA_M1"]          = b91_encode(area_m1_);
-        checkPoint["CFL_FACTOR"]       = b91_encode(bah_cfl_factor_);
+        checkPoint["CFL_FACTOR"]       = b91_encode(halved_cfl);
         checkPoint["HORIZON_ACTIVE"]   = bah_horizon_active_;
         checkPoint["FAILED_LAST_FIND"] = failed_last_find_;
         checkPoint["USE_FIXED_RADIUS_GUESS"] =

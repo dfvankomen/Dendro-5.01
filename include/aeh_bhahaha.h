@@ -140,6 +140,7 @@ class AEH_BHaHAHA {
 
     std::vector<double> bah_m_scale_;
     std::vector<double> bah_cfl_factor_;
+    std::vector<double> bah_cfl_factor_param_;  // before any halving
     std::vector<int> bah_max_iterations_;
     std::vector<double> bah_theta_l2_times_m_tolerance_;
     std::vector<double> bah_theta_linf_times_m_tolerance_;
@@ -327,6 +328,7 @@ class AEH_BHaHAHA {
         fill_vector_with_defaults(m_scale, bah_m_scale_, 0.0, num_horizons_);
         fill_vector_with_defaults(cfl_factor, bah_cfl_factor_, 1.0,
                                   num_horizons_);
+        bah_cfl_factor_param_ = bah_cfl_factor_;
         fill_vector_with_defaults(max_iterations, bah_max_iterations_, 1000000,
                                   num_horizons_);
         fill_vector_with_defaults(theta_l2_m_tol,

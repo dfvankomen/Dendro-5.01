@@ -216,6 +216,19 @@ int main(int argc, char** argv) {
         check(lowered.get_cfl_factor(0) == 0.25 * CFL,
               "checkpoint raised a factor lowered in the parameters");
 
+        // a factor that was never halved is the parameter's, so a restart with
+        // another parameter takes that one
+        const std::string fn_raise = "raise_" + fn;
+        auto unhalved              = make_finder(0.25 * CFL, 1.5);
+        unhalved.create_checkpoint(mesh, fn_raise);
+        MPI_Barrier(active);
+        auto raised = make_finder(CFL, 1.5);
+        raised.restore_checkpoint(mesh, fn_raise);
+        check(raised.get_cfl_factor(0) == CFL,
+              "checkpoint without a halving lowered the parameter's factor");
+        MPI_Barrier(active);
+        if (!rank) std::remove(fn_raise.c_str());
+
         MPI_Barrier(active);
         if (!rank) {
             nlohmann::json j;
