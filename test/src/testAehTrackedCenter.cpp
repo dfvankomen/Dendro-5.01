@@ -54,10 +54,19 @@ struct State {
     double t_older;  // of the find before; -1 = forgotten
 };
 
+// named by the number of ranks: ctest -j runs the serial and the 2-rank test
+// side by side in one folder
+std::string state_file(const char* what) {
+    int npes;
+    MPI_Comm_size(MPI_COMM_WORLD, &npes);
+    return "testAehTrackedCenter_" + std::string(what) + "_np" +
+           std::to_string(npes) + ".json";
+}
+
 // horizon state as the checkpoint records it, on rank 0
 std::vector<State> read_state(dendro_aeh::AEH_BHaHAHA& aeh,
                               const ot::Mesh* mesh, int rank) {
-    const std::string fn = "testAehTrackedCenter_state.json";
+    const std::string fn = state_file("state");
     aeh.create_checkpoint(mesh, fn);
     std::vector<State> out;
     if (rank) return out;
@@ -261,7 +270,7 @@ int main(int argc, char** argv) {
 
     // restore with one entry of BH1's history overwritten
     const auto restore_edited = [&](const char* key, double value) {
-        const std::string fn = "testAehTrackedCenter_edited.json";
+        const std::string fn = state_file("edited");
         aeh.create_checkpoint(mesh, fn);
         if (!rank) {
             nlohmann::json j;
