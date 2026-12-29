@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <iostream>
 #include <stdexcept>
 
 namespace cce_io {
@@ -78,10 +80,22 @@ void write_legend_attribute(const hid_t dataset_id,
 
 }  // namespace
 
-H5DatFile::H5DatFile(const std::string& path) {
-    file_id_ = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
-                         H5P_DEFAULT);
-    check_h5_id(file_id_, "failed to create file '" + path + "'");
+H5DatFile::H5DatFile(const std::string& path, const bool continue_existing) {
+    if (!continue_existing || !std::filesystem::exists(path)) {
+        if (continue_existing) {
+            std::cerr << "cce_io::H5DatFile: '" << path
+                      << "' is missing on restore; starting a new file"
+                      << std::endl;
+        }
+        file_id_ = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
+                             H5P_DEFAULT);
+        check_h5_id(file_id_, "failed to create file '" + path + "'");
+        return;
+    }
+    file_id_ = H5Fopen(path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
+    check_h5_id(file_id_, "failed to open '" + path +
+                              "' to continue it; it is left as it is");
+    continued_ = true;
 }
 
 H5DatFile::~H5DatFile() {
@@ -95,6 +109,29 @@ void H5DatFile::create_dataset(const std::string& name,
                                const std::vector<std::string>& legend) {
     const std::string dataset_name = name + ".dat";
     const hsize_t ncols            = legend.size();
+
+    if (continued_) {
+        const hid_t dataset_id =
+            H5Dopen2(file_id_, dataset_name.c_str(), H5P_DEFAULT);
+        check_h5_id(dataset_id, "failed to open dataset '" + dataset_name +
+                                    "' of the file being continued");
+        const hid_t space_id = H5Dget_space(dataset_id);
+        check_h5_id(space_id, "failed to get dataspace of '" +
+                                  dataset_name + "'");
+        hsize_t dims[2] = {0, 0};
+        if (H5Sget_simple_extent_ndims(space_id) != 2 ||
+            H5Sget_simple_extent_dims(space_id, dims, nullptr) < 0 ||
+            dims[1] != ncols) {
+            throw std::runtime_error("cce_io::H5DatFile: dataset '" +
+                                     dataset_name + "' of the file being "
+                                     "continued does not have " +
+                                     std::to_string(ncols) + " columns");
+        }
+        check_h5(H5Sclose(space_id), "failed to close dataspace of '" +
+                                         dataset_name + "'");
+        datasets_.push_back({name, DatasetHandle{dataset_id, dims[0], ncols}});
+        return;
+    }
 
     // Matches h5::detail::create_extensible_dataset: initial size {0,
     // ncols}, chunked at {4, ncols} (SpECTRE's own default chunk size for
@@ -188,6 +225,58 @@ void H5DatFile::append_row(const std::string& name,
                                           name + "'");
 
     handle.num_rows = new_num_rows;
+}
+
+hsize_t H5DatFile::trim_from(const double time) {
+    hsize_t keep = 0;
+    std::vector<double> reference;
+    for (const auto& entry : datasets_) {
+        const DatasetHandle& handle = entry.second;
+        std::vector<double> times(handle.num_rows);
+        const hid_t filespace_id = H5Dget_space(handle.dataset_id);
+        check_h5_id(filespace_id, "failed to get dataspace of '" +
+                                      entry.first + "'");
+        const hsize_t start[2] = {0, 0};
+        const hsize_t count[2] = {handle.num_rows, 1};
+        check_h5(H5Sselect_hyperslab(filespace_id, H5S_SELECT_SET, start,
+                                     nullptr, count, nullptr),
+                 "failed to select the time column of '" + entry.first +
+                     "'");
+        const hid_t memspace_id = H5Screate_simple(2, count, nullptr);
+        check_h5_id(memspace_id, "failed to create memory dataspace for "
+                                 "the time column of '" +
+                                     entry.first + "'");
+        check_h5(H5Dread(handle.dataset_id, H5T_NATIVE_DOUBLE, memspace_id,
+                         filespace_id, H5P_DEFAULT, times.data()),
+                 "failed to read the time column of '" + entry.first +
+                     "'");
+        check_h5(H5Sclose(memspace_id), "failed to close memory dataspace");
+        check_h5(H5Sclose(filespace_id), "failed to close file dataspace");
+        if (&entry == &datasets_.front()) {
+            // `times[keep] < time` is false for NaN, which a torn row can hold
+            while (keep < times.size() && times[keep] < time &&
+                   (keep == 0 || times[keep - 1] < times[keep])) {
+                keep++;
+            }
+            reference = times;
+        }
+        hsize_t same = 0;
+        while (same < keep && same < times.size() &&
+               times[same] == reference[same]) {
+            same++;
+        }
+        keep = same;
+    }
+
+    for (auto& entry : datasets_) {
+        DatasetHandle& handle = entry.second;
+        const hsize_t new_size[2] = {keep, handle.num_cols};
+        check_h5(H5Dset_extent(handle.dataset_id, new_size),
+                 "failed to trim dataset '" + entry.first + "'");
+        handle.num_rows = keep;
+    }
+    flush();
+    return keep;
 }
 
 void H5DatFile::flush() {

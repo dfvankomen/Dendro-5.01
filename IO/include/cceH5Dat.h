@@ -45,8 +45,13 @@ namespace cce_io {
  */
 class H5DatFile {
    public:
-    /**@brief Creates a new HDF5 file at `path` (overwrites if it exists).*/
-    explicit H5DatFile(const std::string& path);
+    /**
+     * @brief Creates a new HDF5 file at `path` (overwrites if it exists), or
+     *        with `continue_existing` opens it to continue after a checkpoint
+     *        restore, creating it with a warning if missing. A continued file
+     *        needs every dataset declared, then trim_from(), then append_row().
+     */
+    explicit H5DatFile(const std::string& path, bool continue_existing = false);
 
     ~H5DatFile();
 
@@ -58,10 +63,19 @@ class H5DatFile {
      *        `legend.size()` columns (must equal 1 + number_of_points, i.e.
      *        the time column plus one column per SWSH collocation point).
      *        Must be called once per quantity before any append_row() call
-     *        for that quantity.
+     *        for that quantity. On a continued file, opens the existing
+     *        dataset instead; its column count must match.
      */
     void create_dataset(const std::string& name,
                         const std::vector<std::string>& legend);
+
+    /**
+     * @brief Cuts every dataset to the longest prefix of rows whose time is
+     *        below `time`, the same in all datasets and strictly increasing,
+     *        so rows from after the checkpoint and a row torn by a kill go.
+     * @return the number of rows kept.
+     */
+    hsize_t trim_from(double time);
 
     /**
      * @brief Appends one row (e.g. one timestep) to the named dataset.
@@ -91,6 +105,7 @@ class H5DatFile {
     };
 
     hid_t file_id_;
+    bool continued_ = false;
     std::vector<std::pair<std::string, DatasetHandle>> datasets_;
 
     DatasetHandle& find_dataset(const std::string& name);
