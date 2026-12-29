@@ -20,7 +20,7 @@ void alloc_mpi_ctx(const ot::Mesh* pMesh,
                    int async_k) {
     ctx_list.resize(async_k);
 
-    if (pMesh->getMPICommSizeGlobal() == 1 || !pMesh->isActive()) return;
+    if (!pMesh->isActive() || pMesh->getMPICommSize() == 1) return;
 
     {
         const std::vector<unsigned int>& nodeSendCount =
@@ -89,7 +89,7 @@ template <typename T>
 void dealloc_mpi_ctx(const ot::Mesh* pMesh,
                      std::vector<ot::AsyncExchangeContex>& ctx_list, int dof,
                      int async_k) {
-    if (pMesh->getMPICommSizeGlobal() == 1 || !pMesh->isActive()) return;
+    if (!pMesh->isActive() || pMesh->getMPICommSize() == 1) return;
 
     const std::vector<unsigned int>& nodeSendCount =
         pMesh->getNodalSendCounts();

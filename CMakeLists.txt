@@ -621,6 +621,15 @@ if(BUILD_DENDRO_EXAMPLES)
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
     set_tests_properties(testDGScatterMap_${NP}rank PROPERTIES TIMEOUT 300)
   endforeach()
+  dendro_add_example(testOneActiveRank test/src/testOneActiveRank.cpp)
+  foreach(NP 2 3)
+    add_test(NAME testOneActiveRank_${NP}rank
+             COMMAND ${CMAKE_COMMAND}
+                     "-DCMD=${MPIEXEC_EXECUTABLE};${MPIEXEC_NUMPROC_FLAG};${NP};${MPIEXEC_PREFLAGS};$<TARGET_FILE:testOneActiveRank>;${MPIEXEC_POSTFLAGS}"
+                     "-DEXPECT=testOneActiveRank np ${NP}: PASS"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
+    set_tests_properties(testOneActiveRank_${NP}rank PROPERTIES TIMEOUT 300)
+  endforeach()
   dendro_add_example(testOctreeStructure test/src/testOctreeStructure.cpp)
   add_test(NAME testOctreeStructure COMMAND testOctreeStructure 6 1e-3)
   add_test(NAME testOctreeStructure_2rank

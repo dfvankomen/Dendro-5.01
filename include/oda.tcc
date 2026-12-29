@@ -543,7 +543,7 @@ void DA::ghostedNodalToNodalVec(const T* gVec, T*& local, bool isAllocated,
 
 template <typename T>
 void DA::readFromGhostBegin(T* vec, unsigned int dof) {
-    if (m_uiMesh->getMPICommSizeGlobal() == 1) return;
+    if (!m_uiMesh->isActive() || m_uiMesh->getMPICommSize() == 1) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -636,7 +636,7 @@ void DA::readFromGhostBegin(T* vec, unsigned int dof) {
 
 template <typename T>
 void DA::readFromGhostEnd(T* vec, unsigned int dof) {
-    if (m_uiMesh->getMPICommSizeGlobal() == 1) return;
+    if (!m_uiMesh->isActive() || m_uiMesh->getMPICommSize() == 1) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -723,7 +723,7 @@ void DA::readFromGhostEnd(T* vec, unsigned int dof) {
 
 template <typename T>
 void DA::writeToGhostsBegin(T* vec, unsigned int dof) {
-    if (m_uiMesh->getMPICommSizeGlobal() == 1) return;
+    if (!m_uiMesh->isActive() || m_uiMesh->getMPICommSize() == 1) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -816,7 +816,7 @@ void DA::writeToGhostsBegin(T* vec, unsigned int dof) {
 
 template <typename T>
 void DA::writeToGhostsEnd(T* vec, DA_FLAGS::WriteMode mode, unsigned int dof) {
-    if (m_uiMesh->getMPICommSizeGlobal() == 1) return;
+    if (!m_uiMesh->isActive() || m_uiMesh->getMPICommSize() == 1) return;
 
     // send recv buffers.
     T* sendB = NULL;

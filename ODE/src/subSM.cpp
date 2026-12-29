@@ -72,7 +72,7 @@ ot::SubScatterMap::~SubScatterMap() {
 }
 
 void ot::SubScatterMap::compute_L2SM() {
-    if (!(m_uiMesh->isActive()) || m_uiMesh->getMPICommSizeGlobal() == 1)
+    if (!(m_uiMesh->isActive()) || m_uiMesh->getMPICommSize() == 1)
         return;
 
     unsigned int activeNpes = m_uiMesh->getMPICommSize();

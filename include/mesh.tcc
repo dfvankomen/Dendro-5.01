@@ -687,7 +687,7 @@ void Mesh::ghostExchangeRecvSync(T* vec, T* recvNodeBuffer,
 
 template <typename T>
 void Mesh::readFromGhostBegin(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -803,7 +803,7 @@ void Mesh::readFromGhostBegin(T* vec, unsigned int dof) {
 
 template <typename T>
 void Mesh::readFromGhostEnd(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -920,7 +920,7 @@ void Mesh::readFromGhostEnd(T* vec, unsigned int dof) {
 template <typename T>
 void Mesh::readFromGhostBegin(AsyncExchangeContex& ctx, T* vec,
                               unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1036,7 +1036,7 @@ void Mesh::readFromGhostBegin(AsyncExchangeContex& ctx, T* vec,
 template <typename T>
 void Mesh::readFromGhostEnd(AsyncExchangeContex& ctx, T* vec,
                             unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1142,7 +1142,7 @@ void Mesh::readFromGhostEnd(AsyncExchangeContex& ctx, T* vec,
 
 template <typename T>
 void Mesh::readFromGhostBeginElementVec(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1219,7 +1219,7 @@ void Mesh::readFromGhostBeginElementVec(T* vec, unsigned int dof) {
 
 template <typename T>
 void Mesh::readFromGhostEndElementVec(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1296,7 +1296,7 @@ void Mesh::readFromGhostEndElementVec(T* vec, unsigned int dof) {
 
 template <typename T>
 void Mesh::readFromGhostBeginEleDGVec(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1382,7 +1382,7 @@ void Mesh::readFromGhostBeginEleDGVec(T* vec, unsigned int dof) {
 
 template <typename T>
 void Mesh::readFromGhostEndEleDGVec(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1465,7 +1465,7 @@ void Mesh::readFromGhostEndEleDGVec(T* vec, unsigned int dof) {
 
 template <typename T>
 void Mesh::writeFromGhostBegin(T* vec, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1557,7 +1557,7 @@ void Mesh::writeFromGhostBegin(T* vec, unsigned int dof) {
 
 template <typename T>
 void Mesh::writeFromGhostEnd(T* vec, ot::GWMode mode, unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -1682,7 +1682,7 @@ void Mesh::gatherFromGhostBegin(T* vec, unsigned int dof) {
 template <typename T>
 void Mesh::gatherFromGhostEnd(T* vec, std::vector<std::vector<T> >& gatherV,
                               unsigned int dof) {
-    if (this->getMPICommSizeGlobal() == 1 || (!m_uiIsActive)) return;
+    if ((!m_uiIsActive) || (m_uiActiveNpes == 1)) return;
 
     // send recv buffers.
     T* sendB = NULL;
