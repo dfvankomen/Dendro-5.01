@@ -1,6 +1,6 @@
 // A horizon that diverges at the given CFL factor must be found at a smaller
-// one, which the next find starts from. Oracle: horizon area of Kerr, M = 0.96,
-// a/M = 0.62, in Kerr-Schild coordinates scaled by 1/2.
+// one, which the next find, also after a restart, starts from. Oracle: horizon
+// area of Kerr, M = 0.96, a/M = 0.62, in Kerr-Schild coordinates scaled by 1/2.
 // CITE: Cook 2000, doi:10.12942/lrr-2000-5
 // Usage: testAehCflRetry [maxDepth=7]; exit code 0 = pass.
 
@@ -10,10 +10,13 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "aeh_bhahaha.h"
+#include "json.hpp"
 #include "mesh.h"
 #include "meshUtils.h"
 #include "octUtils.h"
@@ -149,12 +152,15 @@ int main(int argc, char** argv) {
     const Point grid_limits[2]   = {Point(0.0, 0.0, 0.0), Point(top, top, top)};
     const Point domain_limits[2] = {Point(-L, -L, -L), Point(L, L, L)};
     constexpr double CFL         = 0.95;
-    dendro_aeh::AEH_BHaHAHA aeh(
-        1, false, {0.0}, {0.0}, {0.0}, 3, {1.0}, {CFL}, {2000}, {1.0e-5},
-        {1.0e-3}, {}, {}, {1.5}, {63}, 32, 64, "./", {},
-        {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
-        [](const std::vector<double>& in) { return in; }, grid_limits,
-        domain_limits, /*file_output_freq*/ 0);
+    const auto make_finder       = [&](double cfl, double r_search) {
+        return dendro_aeh::AEH_BHaHAHA(
+            1, false, {0.0}, {0.0}, {0.0}, 3, {1.0}, {cfl}, {2000}, {1.0e-5},
+            {1.0e-3}, {}, {}, {r_search}, {63}, 32, 64, "./", {},
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+            [](const std::vector<double>& in) { return in; }, grid_limits,
+            domain_limits, /*file_output_freq*/ 0);
+    };
+    auto aeh = make_finder(CFL, 1.5);
 
     std::vector<const double*> v(NV);
     for (int i = 0; i < NV; i++)
@@ -180,15 +186,50 @@ int main(int argc, char** argv) {
                   "smaller CFL factor not kept on every rank");
         }
         // a sphere the horizon (radius 0.87) does not fit in: both tries fail
-        dendro_aeh::AEH_BHaHAHA small(
-            1, false, {0.0}, {0.0}, {0.0}, 3, {1.0}, {CFL}, {2000}, {1.0e-5},
-            {1.0e-3}, {}, {}, {0.6}, {63}, 32, 64, "./", {},
-            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
-            [](const std::vector<double>& in) { return in; }, grid_limits,
-            domain_limits, /*file_output_freq*/ 0);
+        auto small = make_finder(CFL, 0.6);
         small.find_horizons(mesh, v.data(), 0, 0.0);
         check(!small.horizon_found(0), "horizon reported where there is none");
         check(small.get_cfl_factor(0) == CFL, "factor of a failed find kept");
+
+        // a restart starts from the factor the run had reached
+        MPI_Comm active      = mesh->getMPICommunicator();
+        // ctest may run the one-rank and two-rank tests at the same time
+        const std::string fn = "testAehCflRetry_" +
+                               std::to_string(mesh->getMPICommSize()) + ".json";
+        aeh.create_checkpoint(mesh, fn);
+        MPI_Barrier(active);
+        auto restarted = make_finder(CFL, 1.5);
+        restarted.restore_checkpoint(mesh, fn);
+        check(restarted.get_cfl_factor(0) == 0.5 * CFL,
+              "smaller CFL factor lost in the restart");
+        aeh.find_horizons(mesh, v.data(), 2, 2.0);
+        restarted.find_horizons(mesh, v.data(), 2, 2.0);
+        check(restarted.get_horizon_qoi(0).t == 2.0,
+              "horizon not found after the restart");
+        // the thread count alone changed the area by 4e-15, relative
+        check(
+            std::fabs(restarted.get_area(0) / aeh.get_area(0) - 1.0) < 1.0e-12,
+            "restarted run found another area");
+
+        auto lowered = make_finder(0.25 * CFL, 1.5);
+        lowered.restore_checkpoint(mesh, fn);
+        check(lowered.get_cfl_factor(0) == 0.25 * CFL,
+              "checkpoint raised a factor lowered in the parameters");
+
+        MPI_Barrier(active);
+        if (!rank) {
+            nlohmann::json j;
+            std::ifstream(fn) >> j;
+            j.erase("CFL_FACTOR");
+            std::ofstream(fn) << j;
+        }
+        MPI_Barrier(active);
+        auto older = make_finder(CFL, 1.5);
+        older.restore_checkpoint(mesh, fn);
+        check(older.get_cfl_factor(0) == CFL,
+              "older checkpoint must leave the parameter's factor");
+        MPI_Barrier(active);
+        if (!rank) std::remove(fn.c_str());
     }
 
     int failures_g = 0;

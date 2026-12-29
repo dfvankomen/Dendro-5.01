@@ -1377,6 +1377,7 @@ int AEH_BHaHAHA::create_checkpoint(const ot::Mesh* mesh,
         checkPoint["PREV_HORIZON_M2"]  = b91_encode(prev_horizon_m2_);
         checkPoint["PREV_HORIZON_M3"]  = b91_encode(prev_horizon_m3_);
         checkPoint["AREA_M1"]          = b91_encode(area_m1_);
+        checkPoint["CFL_FACTOR"]       = b91_encode(bah_cfl_factor_);
         checkPoint["HORIZON_ACTIVE"]   = bah_horizon_active_;
         checkPoint["FAILED_LAST_FIND"] = failed_last_find_;
         checkPoint["USE_FIXED_RADIUS_GUESS"] =
@@ -1556,6 +1557,17 @@ void AEH_BHaHAHA::restore_checkpoint(const ot::Mesh* mesh,
         restore_vector(area_m1_, temp_vec, num_horizons_);
     } else {
         std::fill(area_m1_.begin(), area_m1_.end(), 0.0);
+    }
+
+    // absent in older checkpoints; a lower factor in the parameters wins
+    if (checkPoint.contains("CFL_FACTOR")) {
+        std::vector<double> saved(num_horizons_);
+        temp_vec =
+            b91_decode<double>(checkPoint["CFL_FACTOR"].get<std::string>());
+        restore_vector(saved, temp_vec, num_horizons_);
+        for (unsigned int h = 0; h < num_horizons_; ++h)
+            if (saved[h] > 0.0)
+                bah_cfl_factor_[h] = std::min(bah_cfl_factor_[h], saved[h]);
     }
 
     for (unsigned int h = 0; h < num_horizons_; ++h) {
