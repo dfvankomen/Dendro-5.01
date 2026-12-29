@@ -1,4 +1,4 @@
-// Array parameters: integer entries fill a float array; an int array still refuses floats.
+// Integers are read into float parameters, scalar and array; int parameters still refuse floats.
 
 #include <cstdio>
 #include <sstream>
@@ -14,10 +14,11 @@ int main() {
         failed += !ok;
     };
     std::istringstream text(
-        "P_FLAT = [1, 2, 3]\n"
+        "P_FLAT = [1, 2, 3]\nWHOLE_TOP = 5\nns_LEGACY = 6\nP_ALT = 7\n"
         "[box]\n"
         "whole = [-4, 0, 4]\nmixed = [-4, 0.5, 4]\nreal = [-4.0, 0.5, 4.0]\n"
-        "words = [\"a\", \"b\", \"c\"]\nshort = [1, 2]\n");
+        "words = [\"a\", \"b\", \"c\"]\nshort = [1, 2]\n"
+        "one = 1\nhalf = 0.5\nword = \"a\"\nflag = true\n");
     const toml::value root = toml::parse(text, "test.toml");
     using dendro_params::try_read_array;
 
@@ -48,5 +49,34 @@ int main() {
     };
     check("int refuses a float entry", refuses(n, "mixed"));
     check("double refuses strings", refuses(d, "words"));
+
+    using dendro_params::try_read;
+    auto scalar = [&](const char* key, auto expected) {
+        decltype(expected) x = 99;
+        try {
+            return try_read(root, "box", key, x, "ns_", "P_") && x == expected;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+    check("integer into double", scalar("one", 1.0));
+    check("integer into float", scalar("one", 1.0f));
+    check("integer into double, case-insensitive key", scalar("ONE", 1.0));
+    check("integer into double, top-level key", scalar("WHOLE_TOP", 5.0));
+    check("float into double", scalar("half", 0.5));
+    check("integer into int", scalar("one", 1));
+    check("integer into double, legacy prefix", scalar("LEGACY", 6.0));
+    check("integer into double, second prefix", scalar("ALT", 7.0));
+    auto scalar_refuses = [&](auto out, const char* key) {
+        try {
+            try_read(root, "box", key, out);
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    check("int refuses a float", scalar_refuses(0, "half"));
+    check("double refuses a string", scalar_refuses(0.0, "word"));
+    check("double refuses a boolean", scalar_refuses(0.0, "flag"));
     return failed;
 }
