@@ -1164,6 +1164,11 @@ void AEH_BHaHAHA::synchronize_to_root(const ot::Mesh* mesh,
     MPI_Comm commActive        = mesh->getMPICommunicator();
     unsigned int globalRank    = mesh->getMPIRankGlobal();
 
+    // the target rank, or a horizon's owner, may have been idle at the last
+    // find. The factor only drops, so the minimum is the latest
+    MPI_Allreduce(MPI_IN_PLACE, bah_cfl_factor_.data(),
+                  (int)bah_cfl_factor_.size(), MPI_DOUBLE, MPI_MIN, commActive);
+
     // in-memory gather width only; the on-disk checkpoint keys are unchanged
     constexpr int num_standard = 22;
 
