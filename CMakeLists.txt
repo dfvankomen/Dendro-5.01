@@ -960,6 +960,15 @@ if(BUILD_DENDRO_EXAMPLES)
   add_test(NAME testMixedSetTrim COMMAND testMixedSetTrim)
   set_tests_properties(testMixedSetTrim PROPERTIES TIMEOUT 300)
   dendro_add_deriv_test(testKOSign test/src/testKOSign.cpp)
+  # growth rates of every registered scheme at a physical wall
+  dendro_add_deriv_test(testWallRowEigenvalues test/src/testWallRowEigenvalues.cpp)
+  foreach(EO 6 8)
+    add_test(NAME testWallRowEigenvalues_eO${EO}
+             COMMAND testWallRowEigenvalues ${EO}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/test/wall_row_rates_eO${EO}.txt)
+    set_tests_properties(testWallRowEigenvalues_eO${EO} PROPERTIES TIMEOUT 600
+                         LABELS premerge)
+  endforeach()
   dendro_add_deriv_test(testParamReader test/src/testParamReader.cpp)
   dendro_add_deriv_test(testBoundaryConditions test/src/testBoundaryConditions.cpp)
   dendro_add_deriv_test(testKimByu17 test/src/testKimByu17.cpp)
