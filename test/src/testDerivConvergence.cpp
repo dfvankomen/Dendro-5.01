@@ -190,15 +190,12 @@ struct SchemeResult {
 };
 
 // Real (known-working) coefficients for parameterized BYU schemes.
-// Without these, the schemes return garbage with the placeholder {0.5}
-// and the convergence fit shows them as "broken" — but they're not, the
-// caller just has to supply real coefficients. X is for the 1st-order
+// A scheme not named here gets an empty vector: every free parameter is
+// zero, which is the shipped scheme. X is for the 1st-order
 // variant, Y for the 2nd-order variant (the registry registers each
 // scheme name twice, once per order).
 static const std::vector<double> &coeffs_for(const std::string &name,
                                               int deriv_order) {
-    static const std::vector<double> PLACEHOLDER = {0.5};
-
     // 1st-order coefficient sets (5 for BYUT6, 7 for BYUP6)
     static const std::vector<double> BYUT6_X = {
         -0.10911832030141233, 0.14155448802651693, 0.18481180347254522,
@@ -249,10 +246,8 @@ static const std::vector<double> &coeffs_for(const std::string &name,
     // R2 variants: zero perturbation is the base scheme
     static const std::vector<double> ZERO_THREE = {0.0, 0.0, 0.0};
     if (name == "BYUT6R2" || name == "BYUP6R2") return ZERO_THREE;
-    // empty: every free parameter is zero, the shipped scheme
     static const std::vector<double> SHIPPED = {};
-    if (name == "BYUT4" || name == "BYUP8") return SHIPPED;
-    return PLACEHOLDER;
+    return SHIPPED;
 }
 
 // run a single (scheme, deriv_order) across the h sweep
@@ -553,7 +548,13 @@ struct OrderBaseline {
     int deriv;
     double floor;
     double bdy_floor = 0.0;  // 0: boundary order not gated
+    double rmse_int = 0.0;   // reference errors on the finest grid; 0: not gated
+    double rmse_bdy = 0.0;
 };
+
+// Relative, two-sided: some wrong coefficients keep the order and lower the
+// error. A dense solve of the same rows agrees with this test to 1e-6.
+static constexpr double RMSE_BAND = 1e-4;
 
 static const OrderBaseline kBaseline[] = {
     {"E4", 1, 3.5},        {"E4Matrix", 1, 3.5},  {"E4Simd", 1, 3.5},
@@ -653,6 +654,15 @@ static const OrderBaseline kBaseline[] = {
     {"BYU_A6_1ST_R065_OP17", 1, 5.0}, {"BYU_A6_1ST_R065_OP22", 1, 5.0},
     {"BYU_A6_1ST_R070_OP22", 1, 5.0}, {"BYU_A6_1ST_R070_OP7", 1, 5.0},
     {"BYU_A6_1ST_R080_OP14", 1, 5.0}, {"BYU_A6_1ST_R080_OP9", 1, 5.0},
+    // BYUT4R1 and BYUT4R2 are the same operator when every parameter is zero
+    {"BYUT4R1", 1, 3.5, 0.0, 6.337947e-06, 8.127460e-05},
+    {"BYUT4R2", 1, 3.5, 0.0, 6.337947e-06, 8.127460e-05},
+    {"BYUT4R4", 1, 3.5, 0.0, 2.177753e-05, 9.809597e-05},
+    {"BYUT64R3", 1, 3.5, 0.0, 3.111641e-06, 8.682287e-05},
+    {"BYUT62", 1, 5.5, 0.0, 3.384126e-08, 1.467292e-06},
+    {"BYUT6R3", 1, 5.5, 0.0, 1.660510e-08, 3.610353e-07},
+    {"BYUP6R3", 1, 5.5, 0.0, 2.892442e-08, 1.184422e-06},
+    {"BYUT6R3", 2, 5.5, 0.0, 6.713424e-07, 3.215932e-04},
 };
 
 // E8 family at eleorder 8 and 10: 8th-order interior, 6th-order closure rows.
@@ -687,6 +697,17 @@ static void gate_order(const SchemeResult &r, double p_int, double p_bdy) {
                       << (b.deriv == 1 ? "1st" : "2nd") << " boundary order "
                       << p_bdy << " below floor " << b.bdy_floor << "\n";
         }
+        auto off_band = [&](const char *region, double rmse, double ref) {
+            if (ref == 0.0 || std::fabs(rmse - ref) <= RMSE_BAND * ref) return;
+            failed = true;
+            std::cout << "  GATE FAIL " << b.name << " "
+                      << (b.deriv == 1 ? "1st" : "2nd") << " " << region
+                      << " RMSE " << std::scientific
+                      << std::setprecision(6) << rmse
+                      << " outside the band around " << ref << "\n";
+        };
+        off_band("interior", r.rmse_interior.back(), b.rmse_int);
+        off_band("boundary", r.rmse_boundary.back(), b.rmse_bdy);
         if (failed) g_gate_failed++;
         return;
     }
@@ -760,24 +781,10 @@ int main(int argc, char **argv) {
     // Banded schemes leak per-instance memory (see findings/07); their
     // construct/destruct cycle across the h-sweep accumulates corruption
     // that crashes the run partway through. Filter them out here.
-    // Also filter the parameterized BYU/A/C/UA scheme families which use
-    // placeholder coefficients here and produce garbage outputs; at the
-    // h-sweep block sizes some of them trigger heap corruption (separate
-    // bug, not the convergence test's fault). The schemes we actually
-    // care about for the methods paper still go through.
+    // Also filter the A/B/C/UA/UC and KIMBYU families and BorisO6Eta, which
+    // take no free parameters and have no baseline here.
     auto is_skip = [](const std::string &s) {
         if (s.find("Banded") != std::string::npos) return true;
-        // parameterized families that need real coefficients we don't have
-        // yet; with the placeholder {0.5} they corrupt the heap at some
-        // block sizes. BYUT6 and BYUP6 ARE included — known-working
-        // coefficient sets are supplied via coeffs_for().
-        if (s == "BYUT6") return false;
-        if (s == "BYUP6") return false;
-        if (s == "BYUT6R2") return false;
-        if (s == "BYUP6R2") return false;
-        if (s.rfind("BYUT4R", 0) == 0) return true;
-        if (s.rfind("BYUT6", 0) == 0) return true;  // R1/R2/.. variants only
-        if (s.rfind("BYUP6R", 0) == 0) return true;
         if (s.rfind("A4_", 0) == 0)   return true;
         if (s.rfind("A6_", 0) == 0)   return true;
         if (s.rfind("C4_", 0) == 0)   return true;
