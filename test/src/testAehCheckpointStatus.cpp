@@ -61,7 +61,10 @@ int main(int argc, char** argv) {
         }
     };
 
-    const std::string good = "testAehCheckpointStatus_ok.json";
+    // named by the number of ranks: ctest -j runs the serial and the 2-rank test
+    // side by side in one folder
+    const std::string good =
+        "testAehCheckpointStatus_ok_np" + std::to_string(npes) + ".json";
     check(good.c_str(), false, "a writable path must return 0");
     if (!rank) {
         std::ifstream in(good);
