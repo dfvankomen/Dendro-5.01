@@ -45,6 +45,9 @@ struct DVecCuda {
     static void device_axpy(unsigned int lb, unsigned int le,
                             unsigned int szpdof, unsigned int dof, T a,
                             const T* x, T* y);
+    static void device_axpby(unsigned int lb, unsigned int le,
+                             unsigned int szpdof, unsigned int dof, T a,
+                             const T* x, T b, T* y);
 };
 #endif
 
@@ -576,6 +579,51 @@ void DVector<T, I>::axpby(const ot::Mesh* const pMesh, T a,
                           const DVector<T, I>& x, T b, DVector<T, I>& y,
                           bool local_only) {
     if (y.m_data_ptr == nullptr) return;
+
+    if (x.m_vec_loc != y.m_vec_loc) {
+        dendro_log("axpby needs x and y in the same location (host or device)");
+        MPI_Abort(y.m_comm, 1);
+    }
+
+    if (y.m_vec_loc == DVEC_LOC::DEVICE) {
+#ifdef WITH_CUDA
+        if (x.m_size != y.m_size || x.m_dof != y.m_dof ||
+            x.m_vec_type != y.m_vec_type ||
+            x.m_ghost_allocated != y.m_ghost_allocated) {
+            dendro_log("axpby needs device vectors of the same layout");
+            MPI_Abort(y.m_comm, 1);
+        }
+        if (x.m_dof == 0 || x.m_size == 0) return;
+        const unsigned int sz_dof = x.m_size / x.m_dof;
+        const unsigned int npe    = pMesh->getNumNodesPerElement();
+        unsigned int lb = 0, le = sz_dof;
+        if (local_only) {
+            if (x.m_vec_type != DVEC_TYPE::OCT_SHARED_NODES &&
+                x.m_vec_type != DVEC_TYPE::OCT_LOCAL_NODES) {
+                dendro_log(
+                    "axpby on the local part of a device vector needs shared "
+                    "or element-local nodes, got vector type: " +
+                    std::to_string(x.m_vec_type));
+                MPI_Abort(y.m_comm, 1);
+            }
+            // without ghosts the whole vector is local
+            if (x.m_ghost_allocated &&
+                x.m_vec_type == DVEC_TYPE::OCT_SHARED_NODES) {
+                lb = pMesh->getNodeLocalBegin();
+                le = pMesh->getNodeLocalEnd();
+            } else if (x.m_ghost_allocated) {
+                lb = pMesh->getElementLocalBegin() * npe;
+                le = pMesh->getElementLocalEnd() * npe;
+            }
+        }
+        DVecCuda<T>::device_axpby(lb, le, sz_dof, x.m_dof, a, x.m_data_ptr, b,
+                                  y.m_data_ptr);
+        return;
+#else
+        dendro_log("a device vector needs a build with WITH_CUDA=ON");
+        MPI_Abort(y.m_comm, 1);
+#endif
+    }
 
     // See note on axpy() above — __restrict__ promises x and y don't alias.
     const T* __restrict__ x_ptr = x.m_data_ptr;
