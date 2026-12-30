@@ -710,6 +710,22 @@ if(BUILD_DENDRO_EXAMPLES)
     set_tests_properties(${T} PROPERTIES TIMEOUT 120 LABELS unit)
   endforeach()
 
+  if(WITH_CUDA)
+    dendro_add_example(testLegacyDerivsGPU test/src/testLegacyDerivsGPU.cu)
+    add_test(NAME testLegacyDerivsGPU COMMAND testLegacyDerivsGPU)
+    set_tests_properties(testLegacyDerivsGPU PROPERTIES TIMEOUT 120 LABELS gpu)
+    # passes when the compiler refuses padding 2 (element order 4)
+    add_library(testGpuPadding2 OBJECT EXCLUDE_FROM_ALL
+                test/src/testLegacyDerivsGPU.cu)
+    target_compile_definitions(testGpuPadding2 PRIVATE TEST_PADDING=2)
+    target_link_libraries(testGpuPadding2 PRIVATE dendro5 MPI::MPI_CXX)
+    add_test(NAME testGpuPadding2Refused
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                     --target testGpuPadding2)
+    set_tests_properties(testGpuPadding2Refused PROPERTIES TIMEOUT 300
+                         PASS_REGULAR_EXPRESSION "GPU stencils need padding 3")
+  endif()
+
   # --- doctest-based unit tests (serial, registered with ctest) ---
   if(NOT TARGET doctest::doctest)
     FetchContent_Declare(

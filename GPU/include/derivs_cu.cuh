@@ -17,6 +17,10 @@
 #include "device.h"
 
 namespace device {
+// Every stencil below reads three points to each side, so element order 4
+// (padding 2) would read the neighboring pencil.
+constexpr int LEGACY_STENCIL_PADDING = 3;
+
 /**
  * @brief Apply the 6th order 1st deriv x-deriv
  * @param Du : out - applied stencil
@@ -30,6 +34,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __deriv644_x(DEVICE_REAL* const Du,
                                      const DEVICE_REAL* const u,
                                      const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_INT i    = GPUDevice::thread_id_x();
     const DEVICE_INT j    = GPUDevice::block_id_x() * GPUDevice::block_dim_y() +
                             GPUDevice::thread_id_y();
@@ -122,6 +127,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __deriv644_xx(DEVICE_REAL* const DDu,
                                       const DEVICE_REAL* const u,
                                       const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_INT i  = GPUDevice::thread_id_x();
     const DEVICE_INT j  = GPUDevice::block_id_x() * GPUDevice::block_dim_y() +
                           GPUDevice::thread_id_y();
@@ -222,6 +228,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __deriv644_y(DEVICE_REAL* const Du,
                                      const DEVICE_REAL* const u,
                                      const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     // Coalaced mem. access - high bandwidth
     const DEVICE_INT i    = GPUDevice::block_id_x() * GPUDevice::block_dim_x() +
                             GPUDevice::thread_id_x();
@@ -320,6 +327,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __deriv644_yy(DEVICE_REAL* const DDu,
                                       const DEVICE_REAL* const u,
                                       const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     // Coalaced mem. access - high bandwidth
     const DEVICE_INT i  = GPUDevice::block_id_x() * GPUDevice::block_dim_x() +
                           GPUDevice::thread_id_x();
@@ -426,6 +434,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __deriv644_z(DEVICE_REAL* const Du,
                                      const DEVICE_REAL* const u,
                                      const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     // coalaced mem. access.
     const DEVICE_INT i    = GPUDevice::block_id_x() * GPUDevice::block_dim_x() +
                             GPUDevice::thread_id_x();
@@ -524,6 +533,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __deriv644_zz(DEVICE_REAL* const DDu,
                                       const DEVICE_REAL* const u,
                                       const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     // coalaced mem. access.
     const DEVICE_INT i  = GPUDevice::block_id_x() * GPUDevice::block_dim_x() +
                           GPUDevice::thread_id_x();
@@ -620,6 +630,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __ko_deriv42_x(DEVICE_REAL* const Du,
                                        const DEVICE_REAL* const u,
                                        const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_INT i    = GPUDevice::thread_id_x();
     const DEVICE_INT j    = GPUDevice::block_id_x() * GPUDevice::block_dim_y() +
                             GPUDevice::thread_id_y();
@@ -715,6 +726,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __ko_deriv42_y(DEVICE_REAL* const Du,
                                        const DEVICE_REAL* const u,
                                        const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_INT i    = GPUDevice::block_id_x() * GPUDevice::block_dim_x() +
                             GPUDevice::thread_id_x();
     const DEVICE_INT j    = GPUDevice::thread_id_y();
@@ -813,6 +825,7 @@ template <int pw, int pencils, int pencil_sz>
 inline DEVICE_FUNC void __ko_deriv42_z(DEVICE_REAL* const Du,
                                        const DEVICE_REAL* const u,
                                        const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     // coalaced mem. access.
     const DEVICE_INT i    = GPUDevice::block_id_x() * GPUDevice::block_dim_x() +
                             GPUDevice::thread_id_x();
@@ -914,6 +927,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_deriv644_x(DEVICE_REAL* const Du,
                                              const DEVICE_REAL* const s_u,
                                              const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL idx       = 1.0 / blk->m_dx[0];
     const DEVICE_REAL idx_by_60 = idx / 60.0;
 
@@ -1008,6 +1022,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_deriv644_y(DEVICE_REAL* const Du,
                                              const DEVICE_REAL* const s_u,
                                              const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL idx       = 1.0 / blk->m_dx[1];
     const DEVICE_REAL idx_by_60 = idx / 60.0;
 
@@ -1106,6 +1121,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_deriv644_z(DEVICE_REAL* const Du,
                                              const DEVICE_REAL* const s_u,
                                              const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL idx       = 1.0 / blk->m_dx[2];
     const DEVICE_REAL idx_by_60 = idx / 60.0;
 
@@ -1205,6 +1221,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_deriv644_xx(DEVICE_REAL* const DDu,
                                               const DEVICE_REAL* const s_u,
                                               const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[0];
     const DEVICE_REAL idx_sqrd        = 1.0 / (dx * dx);
     const DEVICE_REAL idx_sqrd_by_180 = idx_sqrd / 180.0;
@@ -1304,6 +1321,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_deriv644_yy(DEVICE_REAL* const DDu,
                                               const DEVICE_REAL* const s_u,
                                               const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[1];
     const DEVICE_REAL idx_sqrd        = 1.0 / (dx * dx);
     const DEVICE_REAL idx_sqrd_by_180 = idx_sqrd / 180.0;
@@ -1413,6 +1431,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_deriv644_zz(DEVICE_REAL* const DDu,
                                               const DEVICE_REAL* const s_u,
                                               const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[2];
     const DEVICE_REAL idx_sqrd        = 1.0 / (dx * dx);
     const DEVICE_REAL idx_sqrd_by_180 = idx_sqrd / 180.0;
@@ -1520,6 +1539,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_ko_deriv42_x(DEVICE_REAL* const Du,
                                                const DEVICE_REAL* const s_u,
                                                const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[0];
     const DEVICE_REAL idx             = 1.0 / dx;
     const DEVICE_REAL pre_factor_6_dx = -1.0 / 64.0 / dx;
@@ -1624,6 +1644,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_ko_deriv42_y(DEVICE_REAL* const Du,
                                                const DEVICE_REAL* const s_u,
                                                const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[1];
     const DEVICE_REAL idx             = 1.0 / dx;
     const DEVICE_REAL pre_factor_6_dx = -1.0 / 64.0 / dx;
@@ -1735,6 +1756,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk_ko_deriv42_z(DEVICE_REAL* const Du,
                                                const DEVICE_REAL* const s_u,
                                                const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[2];
     const DEVICE_REAL idx             = 1.0 / dx;
     const DEVICE_REAL pre_factor_6_dx = -1.0 / 64.0 / dx;
@@ -1848,6 +1870,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_deriv644_x(
     DEVICE_REAL* __restrict__ const Du,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL idx       = 1.0 / blk->m_dx[0];
     const DEVICE_REAL idx_by_60 = idx / 60.0;
 
@@ -1944,6 +1967,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_deriv644_y(
     DEVICE_REAL* __restrict__ const Du,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL idx       = 1.0 / blk->m_dx[1];
     const DEVICE_REAL idx_by_60 = idx / 60.0;
 
@@ -2049,6 +2073,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_deriv644_z(
     DEVICE_REAL* __restrict__ const Du,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL idx       = 1.0 / blk->m_dx[2];
     const DEVICE_REAL idx_by_60 = idx / 60.0;
 
@@ -2154,6 +2179,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_deriv644_xx(
     DEVICE_REAL* __restrict__ const DDu,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[0];
     const DEVICE_REAL idx_sqrd        = 1.0 / (dx * dx);
     const DEVICE_REAL idx_sqrd_by_180 = idx_sqrd / 180.0;
@@ -2261,6 +2287,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_deriv644_yy(
     DEVICE_REAL* __restrict__ const DDu,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[1];
     const DEVICE_REAL idx_sqrd        = 1.0 / (dx * dx);
     const DEVICE_REAL idx_sqrd_by_180 = idx_sqrd / 180.0;
@@ -2377,6 +2404,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_deriv644_zz(
     DEVICE_REAL* __restrict__ const DDu,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[2];
     const DEVICE_REAL idx_sqrd        = 1.0 / (dx * dx);
     const DEVICE_REAL idx_sqrd_by_180 = idx_sqrd / 180.0;
@@ -2490,6 +2518,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_ko_deriv42_x(
     DEVICE_REAL* __restrict__ const Du,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[0];
     const DEVICE_REAL idx             = 1.0 / dx;
     const DEVICE_REAL pre_factor_6_dx = -1.0 / 64.0 / dx;
@@ -2603,6 +2632,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_ko_deriv42_y(
     DEVICE_REAL* __restrict__ const Du,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[1];
     const DEVICE_REAL idx             = 1.0 / dx;
     const DEVICE_REAL pre_factor_6_dx = -1.0 / 64.0 / dx;
@@ -2721,6 +2751,7 @@ template <int pw, int pencils, int pencil_sz>
 DEVICE_FUNC __inline__ void __blk1_ko_deriv42_z(
     DEVICE_REAL* __restrict__ const Du,
     const DEVICE_REAL* __restrict__ const s_u, const BlockGPU3D* const blk) {
+    static_assert(pw >= LEGACY_STENCIL_PADDING, "GPU stencils need padding 3");
     const DEVICE_REAL dx              = blk->m_dx[2];
     const DEVICE_REAL idx             = 1.0 / dx;
     const DEVICE_REAL pre_factor_6_dx = -1.0 / 64.0 / dx;
