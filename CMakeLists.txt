@@ -591,6 +591,7 @@ if(WITH_CUDA)
         GPU/include/derivs_cu.cuh
         GPU/src/mesh_gpu.cu
         GPU/src/refel_const.cu
+        GPU/src/dvec_gpu.cu
   )
 
   set_target_properties(dendro5 PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
@@ -1093,6 +1094,34 @@ if(BUILD_DENDRO_EXAMPLES)
 
   if(WITH_CUDA)
     # cuda GPU tests
+    # DVector as the host compiler builds it: no CUDA source in the executable
+    dendro_add_example(testDvecDevice test/src/testDvecDevice.cpp)
+    set_target_properties(testDvecDevice PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+    add_test(NAME testDvecDevice COMMAND testDvecDevice)
+    add_executable(testDvecDeviceNvcc GPU/src/testDvecDeviceNvcc.cu)
+    target_link_libraries(testDvecDeviceNvcc PRIVATE dendro5)
+    set_target_properties(testDvecDeviceNvcc PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+    add_test(NAME testDvecDeviceNvcc COMMAND testDvecDeviceNvcc)
+    foreach(T testDvecDevice testDvecDeviceNvcc)
+      # ghosts exist on two ranks only
+      add_test(NAME ${T}_2rank
+               COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+                       ${MPIEXEC_PREFLAGS} $<TARGET_FILE:${T}> ${MPIEXEC_POSTFLAGS})
+      add_test(NAME ${T}_mixed COMMAND ${T} mixed)
+      add_test(NAME ${T}_layout COMMAND ${T} layout)
+      add_test(NAME ${T}_padded COMMAND ${T} padded)
+      set_tests_properties(${T}_mixed PROPERTIES PASS_REGULAR_EXPRESSION
+                           "axpby needs x and y in the same location")
+      set_tests_properties(${T}_layout PROPERTIES PASS_REGULAR_EXPRESSION
+                           "axpby needs device vectors of the same layout")
+      set_tests_properties(${T}_padded PROPERTIES PASS_REGULAR_EXPRESSION
+                           "axpby on the local part of a device vector needs")
+      # reaching the last line means nothing stopped the run
+      set_tests_properties(${T}_mixed ${T}_layout ${T}_padded PROPERTIES
+                           FAIL_REGULAR_EXPRESSION "(PASS|FAIL) testDvecDevice")
+      set_tests_properties(${T} ${T}_2rank ${T}_mixed ${T}_layout ${T}_padded
+                           PROPERTIES TIMEOUT 300 LABELS gpu)
+    endforeach()
     add_executable(run_meshgpu_tests ${CMAKE_CURRENT_SOURCE_DIR}/GPU/src/run_meshgpu_tests.cu)
     target_link_libraries(run_meshgpu_tests PRIVATE dendro5) # dendro5_cuda)
     target_include_directories(run_meshgpu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/GPU/include)
