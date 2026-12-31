@@ -11,6 +11,7 @@ namespace dendroderivs {
 MatrixDiagonalEntries* createKimDiagonals();
 MatrixDiagonalEntries* createKim07Diagonals();
 MatrixDiagonalEntries* createKim16Diagonals();
+MatrixDiagonalEntries* createKim16KimhDiagonals();
 MatrixDiagonalEntries* createBYU_KIM_1_Diagonals();
 MatrixDiagonalEntries* createBYU_KIM_2_Diagonals();
 MatrixDiagonalEntries* createBYU_KIM_3_Diagonals();

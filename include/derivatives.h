@@ -395,6 +395,9 @@ enum DerivType {
     // both f' and f'', so a single DerivType serves both registries.
     D_CCFD6,
 
+    // KIM416 with corrected wall rows; last, so no other code moves
+    D_K4_16_KIMH,
+
 
 };
 

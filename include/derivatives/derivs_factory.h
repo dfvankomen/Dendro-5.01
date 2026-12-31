@@ -218,6 +218,7 @@ get_first_order_registry() {
         {"KIM4", make_generic<1, createKimDiagonals, DerivType::D_K4>},
         {"KIM407", make_generic<1, createKim07Diagonals, DerivType::D_K4_07>},
         {"KIM416", make_generic<1, createKim16Diagonals, DerivType::D_K4_16>},
+        {"KIM416_KIMH", make_generic<1, createKim16KimhDiagonals, DerivType::D_K4_16_KIMH>},
         {"KIMBYU_1", make_generic<1, createBYU_KIM_1_Diagonals, DerivType::D_KIMBYU_1>},
         {"KIMBYU_2", make_generic<1, createBYU_KIM_2_Diagonals, DerivType::D_KIMBYU_2>},
         {"KIMBYU_3", make_generic<1, createBYU_KIM_3_Diagonals, DerivType::D_KIMBYU_3>},
