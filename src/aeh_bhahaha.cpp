@@ -76,6 +76,21 @@ void AEH_BHaHAHA::reseed_common_horizon_geometric_(bool after_failed_find) {
     failed_last_find_int_[common_horizon]                      = 0;
 }
 
+int AEH_BHaHAHA::find_with_smaller_steps_(
+    bhahaha_params_and_data_struct& params, bhahaha_diagnostics_struct& diags) {
+    int code = bah_find_horizon(&params, &diags);
+    if (code == BHAHAHA_SUCCESS || 0.5 * params.cfl_factor < min_cfl_factor_)
+        return code;
+
+    params.cfl_factor *= 0.5;
+    code = bah_find_horizon(&params, &diags);
+    if (code == BHAHAHA_SUCCESS && bah_verbosity_level_ > 0)
+        std::cout << "[BAH]: horizon " << params.which_horizon - 1
+                  << " needed the smaller CFL factor " << params.cfl_factor
+                  << std::endl;
+    return code;
+}
+
 void AEH_BHaHAHA::find_horizons(
     const ot::Mesh* mesh, const double** var, const unsigned int current_step,
     const double current_time, const std::vector<Point> tracked_location_data) {
@@ -647,8 +662,8 @@ void AEH_BHaHAHA::find_horizons(
             }
 #endif
 
-            const int bah_return_code = bah_find_horizon(
-                &bha_param_data_[which_horizon], &bhahaha_diags);
+            const int bah_return_code = find_with_smaller_steps_(
+                bha_param_data_[which_horizon], bhahaha_diags);
 
             // only where a refused horizon can be searched for at its
             // puncture; others may really grow. After a failure or a clamp any
@@ -696,6 +711,8 @@ void AEH_BHaHAHA::find_horizons(
                 qoi_[which_horizon] = q;
 
                 area_m1_[which_horizon] = bhahaha_diags.area;
+                bah_cfl_factor_[which_horizon] =
+                    bha_param_data_[which_horizon].cfl_factor;
                 if (history_broken[which_horizon])
                     forget_older_finds_(which_horizon);
 
@@ -746,6 +763,11 @@ void AEH_BHaHAHA::find_horizons(
 
     // now that we're done we can delete the whole param_data
     bha_param_data_.clear();
+
+    // a horizon's owner changes with the number of active ranks. The factor
+    // only drops, so the minimum also corrects a rank that was idle before
+    MPI_Allreduce(MPI_IN_PLACE, bah_cfl_factor_.data(),
+                  (int)bah_cfl_factor_.size(), MPI_DOUBLE, MPI_MIN, commActive);
 
     // make the latest QoI snapshots coherent across all active ranks so any
     // rank (e.g. the AMR refinement loop) can query them.
@@ -1328,6 +1350,13 @@ int AEH_BHaHAHA::create_checkpoint(const ot::Mesh* mesh,
     if (rankActive == procUse) {
         nlohmann::json checkPoint;
 
+        // zero where the factor was never halved: a restart then takes its own
+        // parameter
+        std::vector<double> halved_cfl(num_horizons_, 0.0);
+        for (unsigned int h = 0; h < num_horizons_; ++h)
+            if (bah_cfl_factor_[h] < bah_cfl_factor_param_[h])
+                halved_cfl[h] = bah_cfl_factor_[h];
+
         // make sure the n_horizons is achieved
         checkPoint["N_HORIZONS"]       = num_horizons_;
         checkPoint["IS_BBH"]           = is_bbh_;
@@ -1355,6 +1384,7 @@ int AEH_BHaHAHA::create_checkpoint(const ot::Mesh* mesh,
         checkPoint["PREV_HORIZON_M2"]  = b91_encode(prev_horizon_m2_);
         checkPoint["PREV_HORIZON_M3"]  = b91_encode(prev_horizon_m3_);
         checkPoint["AREA_M1"]          = b91_encode(area_m1_);
+        checkPoint["CFL_FACTOR"]       = b91_encode(halved_cfl);
         checkPoint["HORIZON_ACTIVE"]   = bah_horizon_active_;
         checkPoint["FAILED_LAST_FIND"] = failed_last_find_;
         checkPoint["USE_FIXED_RADIUS_GUESS"] =
@@ -1534,6 +1564,17 @@ void AEH_BHaHAHA::restore_checkpoint(const ot::Mesh* mesh,
         restore_vector(area_m1_, temp_vec, num_horizons_);
     } else {
         std::fill(area_m1_.begin(), area_m1_.end(), 0.0);
+    }
+
+    // absent in older checkpoints; a lower factor in the parameters wins
+    if (checkPoint.contains("CFL_FACTOR")) {
+        std::vector<double> saved(num_horizons_);
+        temp_vec =
+            b91_decode<double>(checkPoint["CFL_FACTOR"].get<std::string>());
+        restore_vector(saved, temp_vec, num_horizons_);
+        for (unsigned int h = 0; h < num_horizons_; ++h)
+            if (saved[h] > 0.0)
+                bah_cfl_factor_[h] = std::min(bah_cfl_factor_[h], saved[h]);
     }
 
     for (unsigned int h = 0; h < num_horizons_; ++h) {
