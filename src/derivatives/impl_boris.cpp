@@ -199,14 +199,23 @@ MatrixDiagonalEntries *createBoris6thEtaDiagonalsFirstOrder(
     std::vector<std::vector<double>> Q1DiagBoundary;
 
     if (boundary_type == 1) {
-        // DIRICHLET boundary order 6
-        P1DiagBoundary = {{1.0, 5.0}, {2.0 / 11.0, 1.0, 2.0 / 11.0}};
+        // DIRICHLET boundary order 6: 3 rows, as the interior Q has half-width
+        // 3. Each is the unique row exact for x^0..x^6 with Q on points 0..5
+        // and equal off-diagonals in P (row 0 has one); eta does not enter.
+        // CITE: row 2 is the interior row of BorisO6, Daszuta 2023,
+        // arXiv:2302.14858, table VIII; rows 0 and 1 are not in that paper
+        P1DiagBoundary = {{1.0, 5.0},
+                          {2.0 / 11.0, 1.0, 2.0 / 11.0},
+                          {0.0, 1.0 / 3.0, 1.0, 1.0 / 3.0}};
 
         Q1DiagBoundary = {{-197.0 / 60.0, -5.0 / 12.0, 5.0, -5.0 / 3.0,
                            5.0 / 12.0, -1.0 / 20.0},
 
                           {-20.0 / 33.0, -35.0 / 132.0, 34.0 / 33.0,
-                           -7.0 / 33.0, 2.0 / 33.0, -1.0 / 132.0}};
+                           -7.0 / 33.0, 2.0 / 33.0, -1.0 / 132.0},
+
+                          {-1.0 / 36.0, -7.0 / 9.0, 0.0, 7.0 / 9.0,
+                           1.0 / 36.0}};
     } else if (boundary_type == 2) {
         // O6_L4_CLOSURE
         // fill in the ghosts 1's'

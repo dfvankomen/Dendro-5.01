@@ -561,6 +561,7 @@ static const OrderBaseline kBaseline[] = {
     {"KIM4", 1, 3.5},      {"E6", 1, 5.5},        {"E6Matrix", 1, 5.5},
     {"E6Simd", 1, 5.5},    {"JTT6", 1, 5.5},      {"JTP6", 1, 5.5},
     {"BL6", 1, 5.5},       {"BYUT6", 1, 5.5},     {"BorisO6", 1, 5.5},
+    {"BorisO6Eta", 1, 5.5, 5.0},
     {"BYUP6", 1, 5.5},     {"CCFD6", 1, 5.5},
     {"E4", 2, 3.5},        {"E4Matrix", 2, 3.5},  {"E4Simd", 2, 3.5},
     {"JTT4", 2, 3.5},      {"BYUT4", 2, 3.5},     {"E6", 2, 5.5},
@@ -787,7 +788,6 @@ int main(int argc, char **argv) {
         if (s.rfind("UA6_", 0) == 0)  return true;
         if (s.rfind("B4_", 0) == 0)   return true;
         if (s.rfind("KIMBYU_", 0) == 0) return true;
-        if (s == "BorisO6Eta")        return true;
         return false;
     };
     for (const auto &kv : first_reg)

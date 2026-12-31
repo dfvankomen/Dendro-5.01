@@ -210,9 +210,9 @@
 1 BorisO6:1 grows 0.2007 0.0710 0.0000
 1 BorisO6:2 grows 0.2330 0.1629 0.0561
 1 BorisO6:3 grows 0.1970 0.0936 0.0000
-1 BorisO6Eta:1 refused
-1 BorisO6Eta:2 refused
-1 BorisO6Eta:3 refused
+1 BorisO6Eta:1 grows 0.1984 0.0739 0.0000
+1 BorisO6Eta:2 grows 0.2408 0.1820 0.0726
+1 BorisO6Eta:3 grows 0.1992 0.1253 0.0220
 1 C4_1 grows 0.0267 0.0252 0.0000
 1 C4_2 grows 0.0250 0.0238 0.0000
 1 C4_3 grows 0.0439 0.0440 0.0000

@@ -2,7 +2,8 @@
  * @brief Every row of every registered compact scheme is exact for low powers,
  * which a coefficient slip above 1e-6 of its row breaks. Oracle: row i of
  * P u' = Q u holds for u = (x - x_i)^k, walls to degree 4, interior to the
- * order in the scheme's name (one more for a second derivative).
+ * order in the scheme's name (one more for a second derivative). The derived
+ * wall rows of BorisO6Eta are held to roundoff.
  */
 #include <algorithm>
 #include <cmath>
@@ -24,14 +25,19 @@ namespace {
 constexpr double TOL                    = 1e-6;
 constexpr int WALL_DEGREE               = 4;
 
+// BorisO6Eta's walls are exact fractions of order 6: only roundoff is left
+// (6e-17), and a slip in the 15th digit is above this
+constexpr double ETA_WALL_TOL           = 2.5e-16;
+constexpr int ETA_WALL_DEGREE           = 6;
+
 // FIXME: wall rows inconsistent as shipped, correct coefficients not known
 // (KIM416: kept as it was, KIM416_KIMH has the corrected rows)
 const std::set<std::string> KNOWN_WRONG = {
     "KIM416", "KIMBYU_12", "B4_1",  "B4_2",  "2B4_1", "2B6_1", "2B6_2",
     "2B6_3",  "2B6_4",     "2B6_5", "2B6_6", "2B6_7", "2B6_8", "2B6_9"};
 
-// KIMBYU_17 throws by design, BorisO6Eta lacks a third closure row
-const std::set<std::string> NOT_BUILDABLE = {"KIMBYU_17", "BorisO6Eta"};
+// KIMBYU_17 throws by design
+const std::set<std::string> NOT_BUILDABLE = {"KIMBYU_17"};
 
 // d-th derivative of s^k at s
 double powDeriv(double s, int k, int d) {
@@ -60,7 +66,8 @@ double rowResidual(const Row& p, int pc, const Row& q, int qc, int d,
 // worst wall row; createMatrix fills a row missing on one side with the
 // interior
 double wallResidual(const std::vector<Row>& P, const Row& pIn,
-                    const std::vector<Row>& Q, const Row& qIn, int d) {
+                    const std::vector<Row>& Q, const Row& qIn, int d,
+                    int degree) {
     double worst   = P.empty() && Q.empty() ? HUGE_VAL : 0.0;
     const size_t n = std::max(P.size(), Q.size());
     for (size_t r = 0; r < n; r++) {
@@ -68,7 +75,7 @@ double wallResidual(const std::vector<Row>& P, const Row& pIn,
         worst =
             std::max(worst, rowResidual(p ? P[r] : pIn, p ? r : pIn.size() / 2,
                                         q ? Q[r] : qIn, q ? r : qIn.size() / 2,
-                                        d, WALL_DEGREE));
+                                        d, degree));
     }
     return worst;
 }
@@ -98,24 +105,29 @@ void checkRegistry(const Registry& registry, Counts& n) {
             continue;
         }
 
+        const bool eta        = name == "BorisO6Eta";
+        const int wallDegree  = eta ? ETA_WALL_DEGREE : WALL_DEGREE;
+        const double wallTol  = eta ? ETA_WALL_TOL : TOL;
         const int degree      = scheme_order_of_accuracy(name, 4) + D - 1;
         const double interior = rowResidual(
             e->PDiagInterior, e->PDiagInterior.size() / 2, e->QDiagInterior,
             e->QDiagInterior.size() / 2, D, degree);
         const double wall =
             std::max(wallResidual(e->PDiagBoundary, e->PDiagInterior,
-                                  e->QDiagBoundary, e->QDiagInterior, D),
+                                  e->QDiagBoundary, e->QDiagInterior, D,
+                                  wallDegree),
                      wallResidual(e->PDiagBoundaryLower, e->PDiagInterior,
-                                  e->QDiagBoundaryLower, e->QDiagInterior, D));
+                                  e->QDiagBoundaryLower, e->QDiagInterior, D,
+                                  wallDegree));
         const bool known = KNOWN_WRONG.count(name) > 0;
         n.checked++;
         n.known += known;
-        if (interior < TOL && (wall < TOL) != known) continue;
+        if (interior < TOL && (wall < wallTol) != known) continue;
         n.failed++;
         std::printf(
             "FAIL %s (derivative %u): interior %.1e, wall %.1e%s\n",
             name.c_str(), D, interior, wall,
-            known && wall < TOL ? ", fixed: drop it from KNOWN_WRONG" : "");
+            known && wall < wallTol ? ", fixed: drop it from KNOWN_WRONG" : "");
     }
 }
 
