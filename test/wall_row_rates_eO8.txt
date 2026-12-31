@@ -1,7 +1,7 @@
 # Written by: testWallRowEigenvalues ELEMENT_ORDER THIS_FILE --write
 # grows: exact walls or outflow with KO 0.4 above 0.001; outflow without KO is not judged
 # derivative, scheme, verdict, growth per h: exact walls, outflow, outflow with KO 0.4
-1 A4_1 grows 8.6203 6.6330 7.2563
+1 A4_1 grows 0.1221 0.1111 0.0000
 1 A4_10 grows 0.0512 0.0425 0.0000
 1 A4_11 grows 0.0755 0.0536 0.0000
 1 A4_12 grows 0.0527 0.0432 0.0000
@@ -15,11 +15,11 @@
 1 A4_2 grows 0.1009 0.0856 0.0000
 1 A4_20 grows 0.0372 0.0305 0.0000
 1 A4_3 grows 0.0589 0.0335 0.0000
-1 A4_4 grows 5.5031 4.6488 4.4763
+1 A4_4 grows 0.3981 0.1842 0.0438
 1 A4_5 grows 0.0601 0.0507 0.0000
 1 A4_6 grows 0.0675 0.0539 0.0000
 1 A4_7 grows 0.0830 0.0569 0.0000
-1 A4_8 grows 3.5332 2.9027 3.8347
+1 A4_8 grows 0.0939 0.0792 0.0000
 1 A4_9 grows 0.0964 0.0883 0.0000
 1 A6_1 grows 0.1201 0.0514 0.0000
 1 A6_2 grows 0.1219 0.0697 0.0000
@@ -253,6 +253,7 @@
 1 KIM4 grows 0.0929 0.0630 0.0000
 1 KIM407 grows 0.0297 0.0299 0.0000
 1 KIM416 grows 4.1983 0.6508 0.5893
+1 KIM416_KIMH grows 0.1221 0.1031 0.0000
 1 KIMBYU_1 grows 0.1221 0.1111 0.0000
 1 KIMBYU_10 grows 0.0512 0.0425 0.0000
 1 KIMBYU_11 grows 0.0755 0.0536 0.0000
