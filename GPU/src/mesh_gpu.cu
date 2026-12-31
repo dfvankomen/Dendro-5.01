@@ -174,6 +174,11 @@ MeshGPU* MeshGPU::alloc_mesh_on_device(const ot::Mesh* pMesh) {
     this->m_cg_recv_c  = GPUDevice::device_malloc<DEVICE_UINT>(r_cg_c.size());
     this->m_cg_recv_f  = GPUDevice::device_malloc<DEVICE_UINT>(r_cg_f.size());
 
+    const DEVICE_UINT owner_sz = std::max(1u, m_oct_unzip_sz);
+    this->m_unzip_owner = GPUDevice::device_malloc<DEVICE_UINT>(owner_sz);
+    GPUDevice::check_error(cudaMemset(this->m_unzip_owner, 0,
+                                      sizeof(DEVICE_UINT) * owner_sz));
+
     dptr_mesh          = GPUDevice::device_malloc<MeshGPU>(1);
     GPUDevice::host_to_device(this, dptr_mesh, 1);
 
@@ -316,6 +321,18 @@ MeshGPU* MeshGPU::alloc_mesh_on_device(const ot::Mesh* pMesh) {
                             sizeof(DEVICE_REAL) * (ep + 1) * (ep + 1),
                             sizeof(DEVICE_REAL) * (ep + 1) * (ep + 1));
 
+    if (m_unzip_grid[0] > 0) {
+        using T        = DEVICE_REAL;  // DENDRO_GPU_ZIP_DISPATCH names T
+        const dim3 gb  = dim3(m_unzip_grid[0], 1, 1);
+        const dim3 tb  = dim3(m_ele_order + 1, m_ele_order + 1, 1);
+        cudaStream_t s = 0;
+        const T* no_in = nullptr;
+        T* no_out      = nullptr;
+        DENDRO_GPU_ZIP_DISPATCH(m_ele_order, __unzip_cg1__2, gb, tb, s,
+                                dptr_mesh, no_in, no_out, true);
+        GPUDevice::check_last_error();
+    }
+
     GPUDevice::device_synchronize();
 
     GPUDevice::host_free<BlockGPU3D>(blk_buffer);
@@ -330,6 +347,7 @@ void MeshGPU::dealloc_mesh_on_device(MeshGPU* dptr_mesh) {
     GPUDevice::device_free<DEVICE_UINT>(this->m_e2b_unzip_map);
     GPUDevice::device_free<DEVICE_UINT>(this->m_e2b_unzip_map_count);
     GPUDevice::device_free<DEVICE_UINT>(this->m_e2b_unzip_map_offset);
+    GPUDevice::device_free<DEVICE_UINT>(this->m_unzip_owner);
 
     GPUDevice::device_free<DEVICE_UINT>(this->m_e2e);
     GPUDevice::device_free<DEVICE_UINT>(this->m_e2n_cg);
@@ -356,6 +374,7 @@ void MeshGPU::dealloc_mesh_on_device(MeshGPU* dptr_mesh) {
     this->m_e2b_unzip_map        = nullptr;
     this->m_e2b_unzip_map_count  = nullptr;
     this->m_e2b_unzip_map_offset = nullptr;
+    this->m_unzip_owner          = nullptr;
 
     this->m_elem_send_sm         = nullptr;
     this->m_elem_recv_sm         = nullptr;

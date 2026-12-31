@@ -19,6 +19,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <vector>
 
@@ -322,6 +323,27 @@ int main(int argc, char** argv) {
                         d);
                 bad++;
             }
+        }
+
+        // Writers of a shared padding point differ at round-off at every
+        // degree, so repeats must be bit-identical (no scheduling dependence).
+        {
+            std::vector<double> again(unSz * dof);
+            unsigned long long flips = 0;
+            for (int rep = 0; rep < 20; rep++) {
+                mesh_gpu.unzip_cg(mesh, dptr_mesh, d_cg, d_cg_uz, dof,
+                                  (cudaStream_t)0);
+                GPUDevice::device_synchronize();
+                GPUDevice::device_to_host<DEVICE_REAL>(again.data(), d_cg_uz,
+                                                       unSz * dof);
+                for (size_t i = 0; i < unSz * dof; i++)
+                    flips += (std::memcmp(&again[i], &cg_gpu[i],
+                                          sizeof(double)) != 0);
+            }
+            if (!rank)
+                std::printf("  unzip_cg repeat flips=%llu  %s\n", flips,
+                            flips ? "FAIL" : "ok");
+            if (flips) bad++;
         }
 
         delete[] u_cg;
