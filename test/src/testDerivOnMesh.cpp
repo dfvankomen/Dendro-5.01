@@ -98,7 +98,9 @@ static void blockErrors(unsigned int level, MPI_Comm comm, double err[2]) {
                                 std::min({x, 1 - x, y, 1 - y, z, 1 - z});
                             // grid points sit at whole spacings: > 2.5 is 3+
                             const int at = wall > 2.5 * hx ? 0 : 1;
-                            e[at]        = std::max(e[at], std::fabs(got - ex));
+                            // std::max drops a NaN
+                            const double ae = std::fabs(got - ex);
+                            e[at] = std::max(e[at], std::isfinite(ae) ? ae : HUGE_VAL);
                         }
             }
         }

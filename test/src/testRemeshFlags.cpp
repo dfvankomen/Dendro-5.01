@@ -64,15 +64,17 @@ int main(int argc, char** argv) {
         std::function<double(double, double, double, double*)> tol =
             [](double, double, double, double*) { return 1e-8; };
 
-        const unsigned int varId = 0;
-        // field 0: degree p/2, 1: degree p, 2: Gaussian
-        int nSplit[3] = {0, 0, 0}, interiorSplit = 0, farSplit = 0,
+        const unsigned int varIds[2] = {0, 1};
+        // field 0: degree p/2, 1: degree p, 2: Gaussian, 3: degree p/2 and the
+        // Gaussian as two variables
+        int nSplit[4] = {0, 0, 0, 0}, nCoarse0 = 0, interiorSplit = 0, farSplit = 0,
             peakSplit = 0, nInterior = 0;  // 6^3 expected: guards the check
         if (mesh->isActive())
             for (unsigned int i = mesh->getElementLocalBegin();
                  i < mesh->getElementLocalEnd(); i++)
                 nInterior += !mesh->isBoundaryOctant(i);
-        for (int field = 0; field < 3; field++) {
+        double* uzLow = nullptr;
+        for (int field = 0; field < 4; field++) {
             double* u  = mesh->createCGVector<double>(field == 0   ? poly(p / 2)
                                                       : field == 1 ? poly(p)
                                                                    : gaussF,
@@ -84,13 +86,19 @@ int main(int argc, char** argv) {
                 mesh->unzip(u, uz, 1);
             }
             // collective over the global comm: every rank calls it
-            const double* uzs[1] = {uz};
-            mesh->isReMeshUnzip(uzs, &varId, 1, tol);
+            if (field == 3) {
+                const double* uzs[2] = {uzLow, uz};
+                mesh->isReMeshUnzip(uzs, varIds, 2, tol);
+            } else {
+                const double* uzs[1] = {uz};
+                mesh->isReMeshUnzip(uzs, varIds, 1, tol);
+            }
             if (mesh->isActive()) {
                 const auto& e  = mesh->getAllElements();
                 const double G = (double)(1u << m_uiMaxDepth);
                 for (unsigned int i = mesh->getElementLocalBegin();
                      i < mesh->getElementLocalEnd(); i++) {
+                    nCoarse0 += field == 0 && (e[i].getFlag() >> NUM_LEVEL_BITS) == OCT_COARSE;
                     if ((e[i].getFlag() >> NUM_LEVEL_BITS) != OCT_SPLIT)
                         continue;
                     nSplit[field]++;
@@ -112,21 +120,31 @@ int main(int argc, char** argv) {
                 }
             }
             delete[] u;
-            delete[] uz;
+            if (field == 0)
+                uzLow = uz;
+            else
+                delete[] uz;
         }
-        int loc[7] = {nSplit[0], nSplit[1], interiorSplit, nSplit[2],
-                      farSplit,  peakSplit, nInterior},
-            glob[7];
-        MPI_Allreduce(loc, glob, 7, MPI_INT, MPI_SUM, comm);
+        delete[] uzLow;
+        int nLocal = mesh->isActive() ? mesh->getNumLocalMeshElements() : 0;
+        int loc[10] = {nSplit[0], nSplit[1], interiorSplit, nSplit[2],
+                       farSplit,  peakSplit, nInterior,     nSplit[3],
+                       nCoarse0,  nLocal},
+            glob[10];
+        MPI_Allreduce(loc, glob, 10, MPI_INT, MPI_SUM, comm);
         const bool ok = glob[0] == 0 && glob[2] == 0 && glob[3] > 0 &&
-                        glob[4] == 0 && glob[5] == 1 && glob[6] == 216;
+                        glob[4] == 0 && glob[5] == 1 && glob[6] == 216 &&
+                        // the second variable alone drives the refinement
+                        glob[7] == glob[3] &&
+                        // zero wavelets: every element may coarsen
+                        glob[8] == glob[9];
         if (!rank)
             std::printf(
                 "  np %d eOrder %u: degree %u %d split; degree %u %d "
                 "split (%d interior of %d); Gaussian %d split (%d far, peak "
-                "element %d): %s\n",
+                "element %d, %d as second variable); degree %u %d of %d coarsen: %s\n",
                 npes, p, p / 2, glob[0], p, glob[1], glob[2], glob[6], glob[3],
-                glob[4], glob[5], ok ? "ok" : "FAIL");
+                glob[4], glob[5], glob[7], p / 2, glob[8], glob[9], ok ? "ok" : "FAIL");
         if (!ok) failures++;
         delete mesh;
     }

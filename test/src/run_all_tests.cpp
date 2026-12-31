@@ -618,28 +618,34 @@ int main(int argc, char** argv) {
 
         for (unsigned int ele = mesh->getElementPreGhostBegin();
              ele < mesh->getElementPreGhostEnd(); ele++) {
-            if (!(cellVec[ele] == 0 || cellVec[ele] == pNodes[ele].getLevel()))
+            if (!(cellVec[ele] == 0 || cellVec[ele] == pNodes[ele].getLevel())) {
+                fails++;
                 std::cout << "rank: " << mesh->getMPIRank()
                           << " elemental ghost sync error in pre ghost "
                           << std::endl;
+            }
         }
 
         for (unsigned int ele = mesh->getElementLocalBegin();
              ele < mesh->getElementLocalEnd(); ele++) {
-            if (!(cellVec[ele] == pNodes[ele].getLevel()))
+            if (!(cellVec[ele] == pNodes[ele].getLevel())) {
+                fails++;
                 std::cout << "rank: " << mesh->getMPIRank()
                           << " elemental ghost sync currupts local values "
                           << std::endl;
+            }
         }
 
         for (unsigned int ele = mesh->getElementPostGhostBegin();
              ele < mesh->getElementPostGhostEnd(); ele++) {
-            if (!(cellVec[ele] == 0 || cellVec[ele] == pNodes[ele].getLevel()))
+            if (!(cellVec[ele] == 0 || cellVec[ele] == pNodes[ele].getLevel())) {
+                fails++;
                 std::cout
                     << "rank: " << mesh->getMPIRank()
                     << " elemental ghost sync error in post ghost cell val "
                     << cellVec[ele] << " nodel lev: " << pNodes[ele].getLevel()
                     << std::endl;
+            }
         }
 
         mesh->destroyVector(cellVec);
@@ -1055,6 +1061,9 @@ int main(int argc, char** argv) {
         for (unsigned int v = 0; v < dof; v++)
             std::memcpy(fv2 + v * mesh->getDegOfFreedom(), funcVal.data(),
                         sizeof(double) * mesh->getDegOfFreedom());
+        // only variable 1 is checked: make variable 0 differ from it
+        for (DendroIntL i = 0; i < mesh->getDegOfFreedom(); i++)
+            fv2[i] = -fv2[i] - 1.0;
 
         if (isRefine) {
             mesh->setMeshRefinementFlags(refine_flag);

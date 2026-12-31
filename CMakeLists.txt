@@ -884,6 +884,11 @@ if(BUILD_DENDRO_EXAMPLES)
            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
                    ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testAehCheckpointStatus>
                    ${MPIEXEC_POSTFLAGS})
+  # 3 ranks: a collecting rank outside the communicator (rank 3) fails here
+  add_test(NAME testAehCheckpointStatus_3rank
+           COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 3
+                   ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testAehCheckpointStatus>
+                   ${MPIEXEC_POSTFLAGS})
   dendro_add_example(testAehTrackedCenter test/src/testAehTrackedCenter.cpp)
   add_test(NAME testAehTrackedCenter COMMAND testAehTrackedCenter)
   add_test(NAME testAehTrackedCenter_2rank
@@ -927,6 +932,7 @@ if(BUILD_DENDRO_EXAMPLES)
   if(TARGET dendro_gr)
     dendro_add_example(testGwExtract test/src/testGwExtract.cpp)
     target_link_libraries(testGwExtract PRIVATE dendro_gr)
+    add_test(NAME testGwExtract COMMAND testGwExtract)
 
     dendro_add_example(testGwPole test/src/testGwPole.cpp)
     target_link_libraries(testGwPole PRIVATE dendro_gr)
@@ -1031,6 +1037,7 @@ if(BUILD_DENDRO_EXAMPLES)
   endforeach()
   dendro_add_deriv_test(testBandedVsXSMM test/src/testBandedVsXSMM.cpp)
   dendro_add_deriv_test(testCCFD test/src/testCCFD.cpp)
+  add_test(NAME testCCFD COMMAND testCCFD)
   dendro_add_deriv_test(testFusedMixed test/src/testFusedMixed.cpp)
   dendro_add_deriv_test(testRhsWorkflow test/src/testRhsWorkflow.cpp)
   dendro_add_deriv_test(testDerivSet test/src/testDerivSet.cpp)

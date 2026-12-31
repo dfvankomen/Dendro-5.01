@@ -148,10 +148,18 @@ int main() {
                                       exact);
 
         double e_out = 0.0, e_exact = 0.0, e_ident = 0.0, e_fd = 0.0;
-        size_t faces_seen = 0, touched = 0;
+        size_t faces_seen = 0, touched = 0, wrong_faces = 0;
         dendro_bc::for_each_face_node_on(
             pmin, pmax, sz, all, pw,
-            [&](unsigned int p, double, double, double, unsigned int faces) {
+            [&](unsigned int p, double, double, double, unsigned int got) {
+                // faces from the node index, not from the walker
+                const unsigned int q3[3] = {p % n, p / n % n, p / (n * n)};
+                unsigned int faces       = 0;
+                for (int a = 0; a < 3; a++) {
+                    if (q3[a] == pw) faces |= 1u << (2 * a);
+                    if (q3[a] == n - pw - 1) faces |= 1u << (2 * a + 1);
+                }
+                wrong_faces += faces != got;
                 double v[3] = {0.0, 0.0, 0.0};
                 int m = 0;
                 for (int q = 0; q < 6; q++)
@@ -180,6 +188,9 @@ int main() {
         fail += e_exact > 1e-13;
         fail += e_ident > 1e-13;
         fail += touched != faces_seen;
+        const size_t m = n - 2 * pw;
+        fail += touched != m * m * m - (m - 2) * (m - 2) * (m - 2);
+        fail += wrong_faces != 0;
         if (prev > 0.0) fail += order < 3.5;  // 3.96 measured on this pair
         prev = e_fd;
     }

@@ -7,6 +7,7 @@
 // bit-identical is reported. Timings (stencil / simd / matrix) are printed
 // for information only. Exit code 0 = pass.
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -36,6 +37,11 @@ static std::unique_ptr<DendroDerivatives> make(const std::string &filter,
         "none", "none", std::vector<double>(), std::vector<double>(), filter);
 }
 
+// KO6 and KO8 need a padding width of 4 and 5; the schemes need eleorder 6 to 10
+static bool supported(const std::string &order, unsigned int eo) {
+    return eo <= 10 && eo >= std::max(6u, (unsigned int)(order[2] - '0') + 2);
+}
+
 int main() {
     const unsigned int L = 1u << OCT_DIR_LEFT, R = 1u << OCT_DIR_RIGHT,
                        D = 1u << OCT_DIR_DOWN, U = 1u << OCT_DIR_UP,
@@ -60,6 +66,7 @@ int main() {
                 dm = make(order + "Matrix", eo);
             } catch (const std::exception &e) {
                 std::printf("  [skip] %s at eleorder %u: %s\n", order.c_str(), eo, e.what());
+                bad += supported(order, eo);
                 continue;
             }
             ds->set_maximum_block_size(tot);

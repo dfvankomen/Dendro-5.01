@@ -9,6 +9,7 @@
 // changes the JTT6 operator at all.
 // Exit code 0 = pass.
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -21,6 +22,11 @@ extern "C" void dgeev_(const char *, const char *, const int *, double *, const 
 
 using namespace dendroderivs;
 
+// KO6 and KO8 need a padding width of 4 and 5; the schemes need eleorder 6 to 10
+static bool supported(const std::string &order, unsigned int eo) {
+    return eo <= 10 && eo >= std::max(6u, (unsigned int)(order[2] - '0') + 2);
+}
+
 int main() {
     unsigned long bad = 0, checked = 0;
     for (const std::string order : {"KO2", "KO4", "KO6", "KO8", "KO2Matrix", "KO4Matrix", "KO6Matrix", "KO8Matrix", "KO2Simd", "KO4Simd", "KO6Simd", "KO8Simd"}) {
@@ -32,7 +38,10 @@ int main() {
             std::unique_ptr<DendroDerivatives> d;
             try {
                 d = std::make_unique<DendroDerivatives>("E6", "E6", eo, std::vector<double>(), std::vector<double>(), 0u, 0u, "none", "none", std::vector<double>(), std::vector<double>(), order);
-            } catch (const std::exception &) { continue; }
+            } catch (const std::exception &e) {
+                if (supported(order, eo)) { bad++; std::printf("  NOT BUILT %s at eleorder %u: %s\n", order.c_str(), eo, e.what()); }
+                continue;
+            }
             d->set_maximum_block_size(tot);
             std::vector<double> u(tot), out(tot, 0.0), wx(tot), wy(tot), wz(tot);
             for (unsigned int k = 0; k < n; k++)
@@ -199,7 +208,10 @@ int main() {
             std::unique_ptr<DendroDerivatives> d;
             try {
                 d = std::make_unique<DendroDerivatives>("E6", "E6", eo, std::vector<double>(), std::vector<double>(), 0u, 0u, "none", "none", std::vector<double>(), std::vector<double>(), order);
-            } catch (const std::exception &) { continue; }
+            } catch (const std::exception &e) {
+                if (supported(order, eo)) { bad++; std::printf("  NOT BUILT %s at eleorder %u: %s\n", order.c_str(), eo, e.what()); }
+                continue;
+            }
             d->set_maximum_block_size(tot);
             const unsigned int lo[3] = {1u << OCT_DIR_LEFT, 1u << OCT_DIR_DOWN, 1u << OCT_DIR_BACK};
             const unsigned int hi[3] = {1u << OCT_DIR_RIGHT, 1u << OCT_DIR_UP, 1u << OCT_DIR_FRONT};

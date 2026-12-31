@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -65,7 +66,7 @@ std::vector<T> read_all(hid_t file, const char* path, hid_t memType) {
 }
 
 int verify(const char* fname, unsigned int npes, unsigned int eOrder,
-           double time) {
+           double time, int64_t wantEle = -1) {
     int failures = 0;
     hid_t file   = H5Fopen(fname, H5F_ACC_RDONLY, H5P_DEFAULT);
     if (file < 0) return check("open file", false);
@@ -107,6 +108,7 @@ int verify(const char* fname, unsigned int npes, unsigned int eOrder,
     failures += check("partition counts", partsOk);
 
     const int64_t nEle = (int64_t)oct.size() / 4;
+    if (wantEle >= 0) failures += check("every element written", nEle == wantEle);
     failures += check("dataset sizes",
                       partsOk && (int64_t)points.size() == 3 * sumPts &&
                           (int64_t)conn.size() == sumConn &&
@@ -154,6 +156,11 @@ int verify(const char* fname, unsigned int npes, unsigned int eOrder,
     failures += check("connectivity in partition range", connOk);
     failures += check("hexahedra in VTK corner order", hexOk);
     failures += check("cell types and mpi_rank", cellOk);
+    // corner 0 is a different node for every cell
+    std::set<std::pair<unsigned int, int64_t>> first;
+    for (int64_t c = 0; c < sumCells; c++)
+        first.insert({ranks[c], conn[NUM_CHILDREN * c]});
+    failures += check("cells are distinct", (int64_t)first.size() == sumCells);
 
     const double ext   = (double)(1u << m_uiMaxDepth);
     const double scale = (DOM_MAX - DOM_MIN) / ext;
@@ -318,10 +325,15 @@ int main(int argc, char** argv) {
         MPI_Allreduce(MPI_IN_PLACE, &activeNpes, 1, MPI_UNSIGNED, MPI_MAX,
                       MPI_COMM_WORLD);
 
+        long long nEle = mesh->isActive() ? mesh->getNumLocalMeshElements() : 0;
+        MPI_Allreduce(MPI_IN_PLACE, &nEle, 1, MPI_LONG_LONG, MPI_SUM,
+                      MPI_COMM_WORLD);
+
         if (!rank) {
             std::printf("  eOrder=%u ranks=%u\n", eOrder, activeNpes);
             failures +=
-                verify((base + ".vtkhdf").c_str(), activeNpes, eOrder, time);
+                verify((base + ".vtkhdf").c_str(), activeNpes, eOrder, time,
+                       nEle);
 
             hid_t a   = H5Fopen((base + ".vtkhdf").c_str(), H5F_ACC_RDONLY,
                                 H5P_DEFAULT);
