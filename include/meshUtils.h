@@ -11,6 +11,7 @@
  */
 
 #pragma once
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <vector>
@@ -141,6 +142,21 @@ int slice_mesh(const ot::Mesh* pMesh, unsigned int s_val[3],
 Mesh* createSplitMesh(unsigned int eleOrder, unsigned int lmin,
                       unsigned int lmax, MPI_Comm comm);
 
+/**
+ * @brief Jacobian from the reference element [-1, 1]^3 to the element `node`
+ * of a domain with side lengths Lx, Ly, Lz.
+ */
+template <typename T>
+double elementJacobian(const ot::TreeNode& node, const T Lx, const T Ly,
+                       const T Lz) {
+    const unsigned int len       = (1u << (m_uiMaxDepth - node.getLevel()));
+    const double full_oct_domain = (double)(1u << m_uiMaxDepth);
+    const double Lx_scale        = len * (Lx / full_oct_domain);
+    const double Ly_scale        = len * (Ly / full_oct_domain);
+    const double Lz_scale        = len * (Lz / full_oct_domain);
+    return (Lx_scale * Ly_scale * Lz_scale) / 8.0;
+}
+
 template <typename T>
 double computeElementIntegral(T* elementalVec, const ot::TreeNode& node,
                               const RefElement* refEl, T& elementIntegral,
@@ -149,12 +165,6 @@ double computeElementIntegral(T* elementalVec, const ot::TreeNode& node,
     const unsigned int N         = refEl->get1DNumInterpolationPoints();
     // interpolation *and* weighting matrix - calculated W @ Q1d
     const double* w_Q1d          = refEl->getWMulQ1D();
-
-    const unsigned int len       = (1u << (m_uiMaxDepth - node.getLevel()));
-    // dx, dy, and dz are all then just the length divided by the number of
-    // points -1, and are the same as h
-    // const double h         = (double)len / (double)refEl->getElementOrder();
-    const double full_oct_domain = (double)(1u << m_uiMaxDepth);
 
     // calculate the integral with the scaled/transformed weight vector
     elementIntegral              = 0.0;
@@ -167,15 +177,58 @@ double computeElementIntegral(T* elementalVec, const ot::TreeNode& node,
         }
     }
 
-    // with h now calculated, we need to scale by the actual block length,
-    // i.e. jacobian = (phys_x_len) * (phys_y_len) * (phys_z_len) / 8
-    const double Lx_scale = len * (Lx / full_oct_domain);
-    const double Ly_scale = len * (Ly / full_oct_domain);
-    const double Lz_scale = len * (Lz / full_oct_domain);
-    const double jacobian = (Lx_scale * Ly_scale * Lz_scale) / 8.0;
-    elementIntegral *= jacobian;
+    elementIntegral *= elementJacobian(node, Lx, Ly, Lz);
 
     return elementIntegral;
+}
+
+/**
+ * @brief Integral of the square of a field over one element: the field is
+ * interpolated to the Gauss points and squared there. computeElementIntegral of
+ * nodal squares can be negative from element order 8 (negative weights).
+ *
+ * @param elementalVec : nodal values of the element
+ * @param node : the element
+ * @param refEl : reference element of the mesh
+ * @param work : scratch, resized here
+ * @param Lx, Ly, Lz : side lengths of the domain
+ * @return the integral, never negative
+ */
+template <typename T>
+T computeElementSquareIntegral(const T* elementalVec, const ot::TreeNode& node,
+                               const RefElement* refEl, std::vector<T>& work,
+                               const T Lx, const T Ly, const T Lz) {
+    const unsigned int N  = refEl->get1DNumInterpolationPoints();
+    const unsigned int NN = N * N;
+    const double* Q       = refEl->getQ1d();  // Q[m * N + q]: basis m, point q
+    const double* w       = refEl->getWgq();
+
+    work.resize(2 * NN * N);
+    T* in  = work.data();
+    T* out = in + NN * N;
+    std::copy(elementalVec, elementalVec + NN * N, in);
+
+    // each pass interpolates the first index and moves it last, so three passes
+    // restore the order
+    for (int pass = 0; pass < 3; pass++) {
+        for (unsigned int jk = 0; jk < NN; jk++)
+            for (unsigned int q = 0; q < N; q++) {
+                T sum = 0.0;
+                for (unsigned int m = 0; m < N; m++)
+                    sum += Q[m * N + q] * in[jk * N + m];
+                out[q * NN + jk] = sum;
+            }
+        std::swap(in, out);
+    }
+
+    T integral = 0.0;
+    for (unsigned int k = 0; k < N; k++)
+        for (unsigned int j = 0; j < N; j++)
+            for (unsigned int i = 0; i < N; i++) {
+                const T v = in[k * NN + j * N + i];
+                integral += w[i] * w[j] * w[k] * v * v;
+            }
+    return integral * elementJacobian(node, Lx, Ly, Lz);
 }
 
 template <typename T>
@@ -220,40 +273,42 @@ T integrateScalarFieldOnMesh(ot::Mesh* mesh, T* in) {
     return globalIntegral;
 }
 
-template <typename T>
-T calculateL2ErrorFullMeshIntegration(ot::Mesh* mesh, T* in, T* truth) {
-    if (!mesh->isActive()) return 0.0;
-
-    // create a new vector that's the same size as the in and truth, since we're
-    // using mesh we'll have the same size as a "zipped" vector
-    std::vector<T> squaredDiffVector;
-    mesh->createVector(squaredDiffVector);
-
-    // then iterate through the values
-    for (size_t i = 0; i < mesh->getDegOfFreedom(); i++) {
-        squaredDiffVector[i] = (in[i] - truth[i]) * (in[i] - truth[i]);
-    }
-
-    // NOTE: performGhostExchange happens inside this function
-    return integrateScalarFieldOnMesh(mesh, squaredDiffVector.data());
-}
-
+/** @brief Integral of in^2 over the mesh (no root), never negative. */
 template <typename T>
 T calculateL2FullMeshIntegration(ot::Mesh* mesh, T* in) {
     if (!mesh->isActive()) return 0.0;
 
-    // create a new vector that's the same size as the in, since we're
-    // using mesh we'll have the same size as a "zipped" vector
-    std::vector<T> squaredVector;
-    mesh->createVector(squaredVector);
+    // the ghost exchange writes to the vector, so work on a copy
+    std::vector<T> field(in, in + mesh->getDegOfFreedom());
+    mesh->performGhostExchange(field.data());
 
-    // then iterate through the values
-    for (size_t i = 0; i < mesh->getDegOfFreedom(); i++) {
-        squaredVector[i] = (in[i]) * (in[i]);
+    const T Lx = mesh->getDomainMaxPt().x() - mesh->getDomainMinPt().x();
+    const T Ly = mesh->getDomainMaxPt().y() - mesh->getDomainMinPt().y();
+    const T Lz = mesh->getDomainMaxPt().z() - mesh->getDomainMinPt().z();
+
+    std::vector<T> elementalVec(mesh->getNumNodesPerElement()), work;
+    T localIntegral = 0.0;
+    for (unsigned int ele = mesh->getElementLocalBegin();
+         ele < mesh->getElementLocalEnd(); ele++) {
+        mesh->getElementNodalValues(field.data(), elementalVec.data(), ele);
+        localIntegral += computeElementSquareIntegral(
+            elementalVec.data(), mesh->getAllElements()[ele],
+            mesh->getReferenceElement(), work, Lx, Ly, Lz);
     }
 
-    // NOTE: performGhostExchange happens inside this function
-    return integrateScalarFieldOnMesh(mesh, squaredVector.data());
+    T globalIntegral = 0.0;
+    par::Mpi_Allreduce(&localIntegral, &globalIntegral, 1, MPI_SUM,
+                       mesh->getMPICommunicator());
+    return globalIntegral;
+}
+
+template <typename T>
+T calculateL2ErrorFullMeshIntegration(ot::Mesh* mesh, T* in, T* truth) {
+    if (!mesh->isActive()) return 0.0;
+
+    std::vector<T> diff(mesh->getDegOfFreedom());
+    for (size_t i = 0; i < diff.size(); i++) diff[i] = in[i] - truth[i];
+    return calculateL2FullMeshIntegration(mesh, diff.data());
 }
 
 template <typename T>

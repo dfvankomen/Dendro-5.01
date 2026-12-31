@@ -999,6 +999,19 @@ if(BUILD_DENDRO_EXAMPLES)
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
     set_tests_properties(testZipAverage_${NP}rank PROPERTIES TIMEOUT 300)
   endforeach()
+  dendro_add_example(testL2Integral test/src/testL2Integral.cpp)
+  # grain 1000000 keeps 2 of 3 ranks active
+  foreach(CASE "1;10;1" "3;1000000;2" "4;10;4")
+    list(GET CASE 0 NP)
+    list(GET CASE 1 GRAIN)
+    list(GET CASE 2 ACT)
+    add_test(NAME testL2Integral_${NP}rank
+             COMMAND ${CMAKE_COMMAND}
+                     "-DCMD=${MPIEXEC_EXECUTABLE};${MPIEXEC_NUMPROC_FLAG};${NP};${MPIEXEC_PREFLAGS};$<TARGET_FILE:testL2Integral>;${MPIEXEC_POSTFLAGS};${GRAIN}"
+                     "-DEXPECT=active ranks: ${ACT} of ${NP}.*testL2Integral np ${NP}: PASS"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/test/expect_pass.cmake)
+    set_tests_properties(testL2Integral_${NP}rank PROPERTIES TIMEOUT 300)
+  endforeach()
   dendro_add_deriv_test(testBandedVsXSMM test/src/testBandedVsXSMM.cpp)
   dendro_add_deriv_test(testCCFD test/src/testCCFD.cpp)
   dendro_add_deriv_test(testFusedMixed test/src/testFusedMixed.cpp)
