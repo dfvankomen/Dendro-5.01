@@ -201,6 +201,26 @@ if(DENDRO_ENABLE_HDF5)
                         "takes precedence, so clear it with -UHDF5_DIR")
   endif()
 endif()
+# NOTE: HDF5 is intentionally NOT a dendro5 dependency. It was briefly added
+# here (find_package + linked into dendro5) to support the CCE worldtube
+# writer's cceH5Dat.cpp, but that caused every executable that links dendro5
+# -- including ones with zero HDF5 usage, like tpid -- to dynamically load
+# HDF5 at process startup. For a STATIC library (dendro5 has no SHARED
+# keyword), CMake must put even PRIVATE link dependencies on the link line
+# of any DIRECT consumer (so the archive's own object files can resolve
+# their symbols if the linker pulls them in) -- PRIVATE only suppresses
+# propagation to a SECOND hop, not the first, so marking it PRIVATE here did
+# NOT stop tpid (a direct dendro5 consumer) from linking it. This caused a
+# real SIGILL crash in tpid on BYU's Marylou cluster (HDF5's static
+# initializers apparently ran CPU-incompatible code at load time on some
+# nodes), even though tpid never calls a single HDF5 function.
+#
+# The actual fix: cceH5Dat.cpp is compiled directly into the ONE executable
+# that uses it (BSSN_GR's bssnSolver target, see BSSN_GR/CMakeLists.txt)
+# instead of into this shared library, so dendro5 -- and everything else
+# that links it -- never needs HDF5 at all. See cceH5Dat.h's own doc
+# comment and BSSN_GR/CMakeLists.txt for the HDF5 find_package/link/guard
+# logic, now scoped entirely to that one target.
 
 # spdlog allows for logging!
 FetchContent_Declare(
@@ -310,6 +330,9 @@ set(IO_SRC IO/vtk/src/oct2vtk.cpp IO/vtk/src/checkPoint.cpp)
 if(DENDRO_ENABLE_HDF5)
   list(APPEND IO_SRC IO/hdf5/src/oct2vtkhdf.cpp)
 endif()
+# IO/src/cceH5Dat.cpp is deliberately NOT built as part of dendro5 -- see the
+# HDF5 note near the top of this file. It's compiled directly into
+# BSSN_GR's bssnSolver target instead.
 
 set(ZLIB_SRC
     IO/zlib/src/adler32.c IO/zlib/src/compress.c IO/zlib/src/crc32.c
@@ -504,6 +527,10 @@ target_link_libraries(dendro5 PUBLIC dendro_config MPI::MPI_CXX OpenMP::OpenMP_C
 if(DENDRO_ENABLE_HDF5)
   target_link_libraries(dendro5 PUBLIC ${HDF5_LIBRARIES})
 endif()
+# No HDF5 here at all -- see the HDF5 note near the top of this file.
+# cceH5Dat.h's own directory (IO/include) is already covered by
+# dendro_config's generic INTERFACE include dirs above, so the header is
+# still visible to consumers without dendro5 needing to know about HDF5.
 
 if(WITH_BLAS_LAPACK)
   target_compile_definitions(dendro5 PUBLIC WITH_BLAS_LAPACK)
