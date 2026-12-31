@@ -38,6 +38,16 @@ inline std::string find_key_ci(const toml::value& tbl, const std::string& key) {
     return "";
 }
 
+// A TOML value as T. toml11 refuses an integer for a float T, and a par file
+// may write 1 for 1.0.
+template <typename T>
+T value_as(const toml::value& value) {
+    if constexpr (std::is_floating_point_v<T>) {
+        if (value.is_integer()) return static_cast<T>(value.as_integer());
+    }
+    return toml::get<T>(value);
+}
+
 template <typename T>
 bool try_read(const toml::value& root, const std::string& section,
               const std::string& key, T& out,
@@ -47,25 +57,25 @@ bool try_read(const toml::value& root, const std::string& section,
     if (root.contains(section)) {
         const auto& tbl = root.at(section);
         if (tbl.contains(key)) {
-            out = toml::find<T>(tbl, key);
+            out = value_as<T>(tbl.at(key));
             return true;
         }
         std::string ci = find_key_ci(tbl, key);
         if (!ci.empty()) {
-            out = toml::find<T>(tbl, ci);
+            out = value_as<T>(tbl.at(ci));
             return true;
         }
     }
     // 2) flat top-level key
     if (root.contains(key)) {
-        out = toml::find<T>(root, key);
+        out = value_as<T>(root.at(key));
         return true;
     }
     // 3) legacy "namespace::KEY"
     if (!legacy_prefix.empty()) {
         std::string legacy = legacy_prefix + key;
         if (root.contains(legacy)) {
-            out = toml::find<T>(root, legacy);
+            out = value_as<T>(root.at(legacy));
             return true;
         }
     }
@@ -73,27 +83,18 @@ bool try_read(const toml::value& root, const std::string& section,
     if (!alt_prefix.empty()) {
         std::string prefixed = alt_prefix + key;
         if (root.contains(prefixed)) {
-            out = toml::find<T>(root, prefixed);
+            out = value_as<T>(root.at(prefixed));
             return true;
         }
     }
     return false;
 }
 
-// The array's entries as T. toml11 refuses an integer entry for a float T, and
-// a par file may write a corner as -4.
 template <typename T>
 std::vector<T> array_values(const toml::value& array) {
     std::vector<T> values;
-    for (const auto& entry : array.as_array()) {
-        if constexpr (std::is_floating_point_v<T>) {
-            if (entry.is_integer()) {
-                values.push_back(static_cast<T>(entry.as_integer()));
-                continue;
-            }
-        }
-        values.push_back(toml::get<T>(entry));
-    }
+    for (const auto& entry : array.as_array())
+        values.push_back(value_as<T>(entry));
     return values;
 }
 
