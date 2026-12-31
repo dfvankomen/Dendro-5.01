@@ -869,6 +869,13 @@ int main(int argc, char **argv) {
         std::cout << std::string(85, '-') << "\n";
     }
 
+    for (const OrderBaseline &b : kBaseline) {
+        if (b.deriv == 1 ? first_reg.count(b.name) : second_reg.count(b.name))
+            continue;
+        std::cout << "MISSING " << b.name << ": gated but not registered\n";
+        g_gate_failed++;
+    }
+
     g_baseline.assign(std::begin(kBaselineO8), std::end(kBaselineO8));
     N_SWEEP    = {25, 33, 41, 49, 57};
     for (unsigned int eo : {8u, 10u}) {

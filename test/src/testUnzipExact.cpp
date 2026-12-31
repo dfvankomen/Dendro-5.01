@@ -31,9 +31,12 @@
 
 namespace {
 
+unsigned int g_deg = 0;  // the eleOrder under test
+
 double poly(double x, double y, double z) {
     return 1.0 + 2.0 * x - 3.0 * y + 0.5 * z + x * x * y - y * y * z +
-           2.0 * x * y * z + z * z * z;
+           2.0 * x * y * z + z * z * z + std::pow(x, g_deg) -
+           std::pow(y, g_deg) + std::pow(z, g_deg);
 }
 
 struct Census {
@@ -62,6 +65,7 @@ int main(int argc, char** argv) {
 
     int failures = 0;
     for (unsigned int eOrder : {4u, 6u, 8u}) {
+        g_deg = eOrder;
         // a bump refines the centre only, so the mesh carries 2:1 jumps
         std::function<double(double, double, double)> refine_fn =
             [scale](double x, double y, double z) {

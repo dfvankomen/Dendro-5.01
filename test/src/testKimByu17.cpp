@@ -17,8 +17,18 @@ static bool builds(const char *name) {
     }
 }
 
+static bool throws(const char *name) {
+    try {
+        DerivsFactory::create_first_order(name, 8, {}, 0, "none", {});
+    } catch (const std::exception &) {
+        return true;
+    }
+    return false;
+}
+
 int main() {
     int bad = 0;
+    if (!throws("KIMBYU_17")) { std::printf("FAIL: KIMBYU_17 did not throw\n"); bad++; }
     if (builds("KIMBYU_17")) { std::printf("FAIL: KIMBYU_17 built\n"); bad++; }
     for (const char *n : {"KIMBYU_3", "KIMBYU_16", "KIMBYU_18"})
         if (!builds(n)) { std::printf("FAIL: %s did not build\n", n); bad++; }

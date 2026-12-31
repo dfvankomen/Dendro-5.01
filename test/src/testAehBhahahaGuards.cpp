@@ -198,6 +198,22 @@ int main(int argc, char** argv) {
             check(construction_throws(c),
                   "a non-positive ntheta entry must throw");
         }
+        {
+            Cfg c;
+            c.nphi = {16, 0, 64};
+            check(construction_throws(c),
+                  "a non-positive nphi entry must throw");
+        }
+        {  // the last entries are valid, so only the length is wrong
+            Cfg c;
+            c.ntheta = {8, 16, 32, 32};
+            check(construction_throws(c), "a long ntheta list must throw");
+        }
+        {
+            Cfg c;
+            c.nphi = {16, 32, 64, 64};
+            check(construction_throws(c), "a long nphi list must throw");
+        }
         {  // MAX_RESOLUTIONS itself must be accepted, one past it rejected
             Cfg c;
             c.n_res_multigrid = c.n_res_after_find = MAX_RESOLUTIONS;

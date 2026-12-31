@@ -119,14 +119,29 @@ int main() {
                 DendroDerivatives::DerivSet outs[2];
                 outs[0].x = o1.data();
                 outs[1].x = o2.data();
+                std::vector<double> y1(tot), y2(tot), z1(tot), z2(tot),
+                    ry2(tot), rz2(tot);
+                outs[0].y = y1.data();
+                outs[1].y = y2.data();
+                outs[0].z = z1.data();
+                outs[1].z = z2.data();
                 const double *us[2] = {u.data(), u2.data()};
-                dd.grad_set_batch(outs, us, 2, DendroDerivatives::DM_X, dx, dy,
-                                  dz, sz, bf);
+                dd.grad_set_batch(outs, us, 2,
+                                  DendroDerivatives::DM_X |
+                                      DendroDerivatives::DM_Y |
+                                      DendroDerivatives::DM_Z,
+                                  dx, dy, dz, sz, bf, ws.data());
                 dd.grad_x_last(r2.data(), u2.data(), dx, sz, bf);
-                checked += 2;
+                dd.grad_y_last(ry2.data(), u2.data(), dy, sz, bf);
+                dd.grad_z(rz2.data(), u2.data(), dz, sz, bf);
+                checked += 6;
                 double mdb1 = 0.0, mdb2 = 0.0;
                 if (!agrees(o1.data(), ref[0].data(), n, pw, mdb1) ||
-                    !agrees(o2.data(), r2.data(), n, pw, mdb2)) {
+                    !agrees(o2.data(), r2.data(), n, pw, mdb2) ||
+                    !agrees(y1.data(), ref[1].data(), n, pw, mdb1) ||
+                    !agrees(y2.data(), ry2.data(), n, pw, mdb2) ||
+                    !agrees(z1.data(), ref[2].data(), n, pw, mdb1) ||
+                    !agrees(z2.data(), rz2.data(), n, pw, mdb2)) {
                     bad++;
                     std::printf("  MISMATCH batch %s bflag=%u\n",
                                 e.first.c_str(), bf);

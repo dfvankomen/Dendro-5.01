@@ -3,6 +3,7 @@
 // point the mixed chains and the fused kernel read. Timing is informational.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -21,7 +22,9 @@ int main() {
     std::mt19937_64 rng(12345);
     std::uniform_real_distribution<double> dist(-1.0, 1.0);
     for (const std::string eng : {"E6Simd", "E6"}) {
-        for (unsigned int n : {13u, 19u, 25u, 31u, 15u, 37u}) {
+        for (unsigned int n : {13u, 19u, 25u, 31u, 15u, 37u})
+        for (unsigned int bf : {0u, 1u << OCT_DIR_LEFT, 63u}) {
+            if (bf && n != 13u) continue;  // walls: one size is enough
             const size_t tot = (size_t)n * n * n;
             const unsigned int sz[3] = {n, n, n};
             DendroDerivatives d(eng, eng, eo);
@@ -30,12 +33,12 @@ int main() {
             for (auto &v : u) v = dist(rng);
             const double nan = std::numeric_limits<double>::quiet_NaN();
             std::vector<std::vector<double>> r(5, std::vector<double>(tot, 7.0)), t(5, std::vector<double>(tot, nan));
-            d.grad_x(r[3].data(), u.data(), dx, sz, 0);
-            d.grad_y(r[4].data(), u.data(), dy, sz, 0);
-            d.grad_y(r[0].data(), r[3].data(), dy, sz, 0);
-            d.grad_z(r[1].data(), r[3].data(), dz, sz, 0);
-            d.grad_z(r[2].data(), r[4].data(), dz, sz, 0);
-            d.grad_mixed_set(t[0].data(), t[1].data(), t[2].data(), t[3].data(), t[4].data(), u.data(), dx, dy, dz, sz, 0);
+            d.grad_x(r[3].data(), u.data(), dx, sz, bf);
+            d.grad_y(r[4].data(), u.data(), dy, sz, bf);
+            d.grad_y(r[0].data(), r[3].data(), dy, sz, bf);
+            d.grad_z(r[1].data(), r[3].data(), dz, sz, bf);
+            d.grad_z(r[2].data(), r[4].data(), dz, sz, bf);
+            d.grad_mixed_set(t[0].data(), t[1].data(), t[2].data(), t[3].data(), t[4].data(), u.data(), dx, dy, dz, sz, bf);
             // consumed box per output: {j0, j1, k0, k1}, x always active
             const unsigned int P = pw, a = pw - H, E = n - pw;
             struct Box { int out; unsigned int j0, j1, k0, k1; };

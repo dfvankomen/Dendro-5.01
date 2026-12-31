@@ -6,6 +6,7 @@
 // only — a shared or noisy node must not turn an accuracy gate red.
 // Exit code 0 = pass.
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -26,6 +27,11 @@ static double time_ns(Fn &&fn, unsigned int it) {
                std::chrono::steady_clock::now() - t0)
                .count() /
            it;
+}
+
+// KO6 and KO8 need a padding width of 4 and 5; the schemes need eleorder 6 to 10
+static bool supported(const std::string &order, unsigned int eo) {
+    return eo <= 10 && eo >= std::max(6u, (unsigned int)(order[2] - '0') + 2);
 }
 
 int main() {
@@ -58,6 +64,7 @@ int main() {
             } catch (const std::exception &e) {
                 std::printf("  [skip] %s at eleorder %u: %s\n", order.c_str(),
                             eo, e.what());
+                bad += supported(order, eo);
                 continue;
             }
             ds->set_maximum_block_size(tot);

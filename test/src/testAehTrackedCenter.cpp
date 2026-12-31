@@ -282,6 +282,26 @@ int main(int argc, char** argv) {
         return !s[0].failed && s[0].t == 21.0 && s[0].t_older == t_older &&
                near(s[0], BH1_TOP);
     };
+    {  // unedited: writing the restored finder must repeat the file
+        const std::string f1 = "testAehTrackedCenter_a.json",
+                          f2 = "testAehTrackedCenter_b.json";
+        aeh.create_checkpoint(mesh, f1);
+        MPI_Barrier(comm);
+        auto restored = make_finder();
+        restored.restore_checkpoint(mesh, f1);
+        restored.create_checkpoint(mesh, f2);
+        MPI_Barrier(comm);
+        if (!rank) {
+            nlohmann::json a, b;
+            std::ifstream(f1) >> a;
+            std::ifstream(f2) >> b;
+            for (const auto& [key, value] : a.items())
+                check(b.contains(key) && b[key] == value,
+                      "a restart must keep " + key);
+            std::remove(f1.c_str());
+            std::remove(f2.c_str());
+        }
+    }
     s = restore_edited("T_M1", 21.0);
     if (!rank) check(kept(20.0), "a sound history must be restored as it is");
     s = restore_edited("R_MIN_M1", 0.0);

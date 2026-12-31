@@ -19,7 +19,9 @@ static double maxdiff_active(const double *a, const double *b, unsigned int n, u
         for (unsigned int j = pw; j < n - pw; j++)
             for (unsigned int i = pw; i < n - pw; i++) {
                 const size_t p = i + n * (j + n * k);
-                m = std::max(m, std::fabs(a[p] - b[p])); scale = std::max(scale, std::fabs(b[p]));
+                const double d = std::fabs(a[p] - b[p]);
+                m = std::max(m, std::isfinite(d) ? d : HUGE_VAL);  // std::max drops a NaN
+                scale = std::max(scale, std::fabs(b[p]));
             }
     return m;
 }
