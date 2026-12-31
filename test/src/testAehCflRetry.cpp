@@ -109,8 +109,9 @@ void metric_at(const V3& p, double* out) {
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     MPI_Comm comm = MPI_COMM_WORLD;
-    int rank;
+    int rank, npes;
     MPI_Comm_rank(comm, &rank);
+    MPI_Comm_size(comm, &npes);
 
     m_uiMaxDepth              = (argc > 1) ? std::atoi(argv[1]) : 7;
     const unsigned int eOrder = 6;
@@ -152,11 +153,15 @@ int main(int argc, char** argv) {
     const Point grid_limits[2]   = {Point(0.0, 0.0, 0.0), Point(top, top, top)};
     const Point domain_limits[2] = {Point(-L, -L, -L), Point(L, L, L)};
     constexpr double CFL         = 0.95;
-    const auto make_finder       = [&](double cfl, double r_search) {
+    const auto make_finder       = [&](double cfl, double r_search,
+                                       unsigned int n = 1) {
         return dendro_aeh::AEH_BHaHAHA(
-            1, false, {0.0}, {0.0}, {0.0}, 3, {1.0}, {cfl}, {2000}, {1.0e-5},
-            {1.0e-3}, {}, {}, {r_search}, {63}, 32, 64, "./", {},
-            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+            n, false, std::vector<double>(n, 0.0), std::vector<double>(n, 0.0),
+            std::vector<double>(n, 0.0), 3, std::vector<double>(n, 1.0),
+            std::vector<double>(n, cfl), std::vector<int>(n, 2000),
+            std::vector<double>(n, 1.0e-5), std::vector<double>(n, 1.0e-3), {},
+            {}, std::vector<double>(n, r_search), std::vector<int>(n, 63), 32,
+            64, "./", {}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
             [](const std::vector<double>& in) { return in; }, grid_limits,
             domain_limits, /*file_output_freq*/ 0);
     };
@@ -173,7 +178,50 @@ int main(int argc, char** argv) {
         failures++;
     };
     const double exact = 8.0 * M_PI * M * (M + std::sqrt(M * M - A * A));
-    if (mesh->isActive()) {
+    if (npes > 3) {
+        // only here can the rank that writes the checkpoint have been idle at
+        // the last find. Horizon 1's owner on the grown mesh was idle too
+        constexpr unsigned int NH = 3;
+        ot::Mesh* few = ot::createMesh(oct.data(), oct.size(), eOrder, comm, 0,
+                                       ot::SM_TYPE::FDM, /*grain_sz*/ 1u << 30);
+        few->setDomainBounds(Point(-L, -L, -L), Point(L, L, L));
+        double* few_metric = few->createCGVector<double>(f, NV);
+        auto grown         = make_finder(CFL, 1.5, NH);
+        if (few->isActive()) {
+            few->readFromGhostBegin(few_metric, NV);
+            few->readFromGhostEnd(few_metric, NV);
+            for (int i = 0; i < NV; i++)
+                v[i] = few_metric + (size_t)i * few->getDegOfFreedom();
+            grown.find_horizons(few, v.data(), 0, 0.0);
+            for (unsigned int h = 0; h < NH; h++)
+                check(grown.get_cfl_factor(h) == 0.5 * CFL,
+                      "find did not need the smaller CFL factor");
+        }
+        check(mesh->isActive(), "a rank is idle at the checkpoint");
+        if (mesh->isActive()) {
+            if (mesh->getMPIRank() ==
+                dendro_aeh::AEH_BHaHAHA::checkpoint_root_rank(
+                    mesh->getMPICommSize()))
+                check(!few->isActive(), "writer was not idle at the find");
+            const std::string fn = "testAehCflRetry_idle.json";
+            check(grown.create_checkpoint(mesh, fn) == 0,
+                  "checkpoint not written");
+            MPI_Barrier(mesh->getMPICommunicator());
+            auto restarted = make_finder(CFL, 1.5, NH);
+            restarted.restore_checkpoint(mesh, fn);
+            for (unsigned int h = 0; h < NH; h++) {
+                if (!rank)
+                    printf("horizon %u: restored CFL factor %g\n", h,
+                           restarted.get_cfl_factor(h));
+                check(restarted.get_cfl_factor(h) == 0.5 * CFL,
+                      "smaller CFL factor lost: the writer was idle");
+            }
+            MPI_Barrier(mesh->getMPICommunicator());
+            if (!rank) std::remove(fn.c_str());
+        }
+        few->destroyVector(few_metric);
+        delete few;
+    } else if (mesh->isActive()) {
         for (const int step : {0, 1}) {
             aeh.find_horizons(mesh, v.data(), step, (double)step);
             check(aeh.horizon_found(0), "horizon not found");

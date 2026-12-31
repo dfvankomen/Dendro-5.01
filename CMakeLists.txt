@@ -881,8 +881,14 @@ if(BUILD_DENDRO_EXAMPLES)
            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
                    ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testAehCflRetry>
                    ${MPIEXEC_POSTFLAGS})
+  add_test(NAME testAehCflRetry_4rank
+           COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4
+                   ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testAehCflRetry>
+                   ${MPIEXEC_POSTFLAGS})
   set_tests_properties(testAehCflRetry testAehCflRetry_2rank
                        PROPERTIES TIMEOUT 300 ENVIRONMENT OMP_NUM_THREADS=2)
+  set_tests_properties(testAehCflRetry_4rank PROPERTIES TIMEOUT 300 PROCESSORS 4
+                       ENVIRONMENT OMP_NUM_THREADS=1)
   dendro_add_example(testOctUtilsEdges test/src/testOctUtilsEdges.cpp)
   add_test(NAME testOctUtilsEdges COMMAND testOctUtilsEdges)
   add_test(NAME testOctUtilsEdges_2rank
