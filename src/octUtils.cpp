@@ -643,13 +643,63 @@ int function2Octree(std::function<void(double, double, double, double*)> fx,
     return 0;
 }
 
-void octree2BlockDecomposition(std::vector<ot::TreeNode>& pNodes,
-                               std::vector<ot::Block>& blockList,
-                               unsigned int maxDepth, unsigned int& d_min,
-                               unsigned int& d_max, DendroIntL localBegin,
-                               DendroIntL localEnd, unsigned int eleOrder,
-                               unsigned int coarsetLev, unsigned int* tag,
-                               unsigned int tsz) {
+static bool octree2BlockMirrorZOn = false;
+
+void setOctree2BlockMirrorZ(bool on) { octree2BlockMirrorZOn = on; }
+
+bool octree2BlockMirrorZ() { return octree2BlockMirrorZOn; }
+
+static bool containsOctant(const ot::TreeNode& node, const ot::TreeNode& oct) {
+    return node.minX() <= oct.minX() && oct.maxX() <= node.maxX() &&
+           node.minY() <= oct.minY() && oct.maxY() <= node.maxY() &&
+           node.minZ() <= oct.minZ() && oct.maxZ() <= node.maxZ();
+}
+
+// true when a rank cut falls inside node: the last octant of one rank and the
+// first of the next both lie in it (splitters: first, last of each rank)
+static bool isSplitAcrossRanks(const ot::TreeNode& node,
+                               const std::vector<ot::TreeNode>& splitters) {
+    for (size_t r = 1; r + 1 < splitters.size(); r += 2)
+        if (containsOctant(node, splitters[r]) &&
+            containsOctant(node, splitters[r + 1]))
+            return true;
+    return false;
+}
+
+// the mirror rule's block test for node, whose local octants are
+// pNodes[nBegin, nEnd); every node inside a passing node passes too
+static bool isMirrorZBlock(const std::vector<ot::TreeNode>& pNodes,
+                           const ot::TreeNode& node, DendroIntL nBegin,
+                           DendroIntL nEnd, unsigned int maxDepth,
+                           unsigned int maxBlkSpan, unsigned int coarsetLev,
+                           const unsigned int* tag, DendroIntL localBegin,
+                           const std::vector<ot::TreeNode>& splitters) {
+    const unsigned int lev = pNodes[nBegin].getLevel();
+    if (node.getLevel() < coarsetLev || lev - node.getLevel() > maxBlkSpan)
+        return false;
+    for (DendroIntL e = nBegin; e < nEnd; e++) {
+        if (pNodes[e].getLevel() != lev) return false;
+        if (tag != NULL && tag[e - localBegin] != tag[nBegin - localBegin])
+            return false;
+    }
+    // same-level octants fill node when there are 2^(dim * span) of them
+    if (m_uiDim * (lev - node.getLevel()) >= 63 ||
+        (nEnd - nBegin) !=
+            (((DendroIntL)1) << (m_uiDim * (lev - node.getLevel()))))
+        return false;
+    const unsigned int side = 1u << (maxDepth - node.getLevel());
+    const ot::TreeNode image(node.minX(), node.minY(),
+                             (1u << maxDepth) - node.minZ() - side,
+                             node.getLevel(), m_uiDim, maxDepth);
+    return !isSplitAcrossRanks(image, splitters);
+}
+
+void octree2BlockDecomposition(
+    std::vector<ot::TreeNode>& pNodes, std::vector<ot::Block>& blockList,
+    unsigned int maxDepth, unsigned int& d_min, unsigned int& d_max,
+    DendroIntL localBegin, DendroIntL localEnd, unsigned int eleOrder,
+    unsigned int coarsetLev, unsigned int* tag, unsigned int tsz,
+    const std::vector<ot::TreeNode>* mirrorZSplitters) {
     // Note that we assume pnodes to be sorted.
     assert(seq::test::isUniqueAndSorted(pNodes));
 
@@ -733,6 +783,15 @@ void octree2BlockDecomposition(std::vector<ot::TreeNode>& pNodes,
             continue;
         }
 
+        if (mirrorZSplitters != NULL &&
+            isMirrorZBlock(pNodes, parent, nBegin, nEnd, maxDepth, maxBlkSpan,
+                           coarsetLev, tag, localBegin, *mirrorZSplitters)) {
+            blockList.push_back(ot::Block(parent, rot_id,
+                                          pNodes[nBegin].getLevel(), nBegin,
+                                          nEnd, eleOrder));
+            continue;
+        }
+
         numRegGridOcts     = 0;
         numIdealRegGridOct = (1u << (currRegGridLev - parent.getLevel()));
         blockVolume = DendroUInt_128(1) << ((maxDepth - parent.getLevel()) * 3);
@@ -780,8 +839,8 @@ void octree2BlockDecomposition(std::vector<ot::TreeNode>& pNodes,
         // "<<nBegin<<" end: "<<nEnd<<" numRegGridOcts:
         // "<<numRegGridOcts<<std::endl;
         blockFillRatio = (double)numRegGridOcts / numIdealRegGridOct;
-        if ((parent.getLevel() >= coarsetLev) && (isTagValid) &&
-            (octLevelGap) &&
+        if ((mirrorZSplitters == NULL) && (parent.getLevel() >= coarsetLev) &&
+            (isTagValid) && (octLevelGap) &&
             (currRegGridLev - parent.getLevel() <= maxBlkSpan) &&
             (blockFillRatio >= OCT2BLK_DECOMP_BLK_FILL_RATIO) &&
             (octVolume == blockVolume)) {

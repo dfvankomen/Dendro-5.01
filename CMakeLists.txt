@@ -845,6 +845,8 @@ if(BUILD_DENDRO_EXAMPLES)
            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
                    ${MPIEXEC_PREFLAGS} $<TARGET_FILE:testOctUtilsEdges>
                    ${MPIEXEC_POSTFLAGS})
+  dendro_add_example(testOctree2BlockMirror test/src/testOctree2BlockMirror.cpp)
+  add_test(NAME testOctree2BlockMirror COMMAND testOctree2BlockMirror)
   dendro_add_example(testETSErrorControl test/src/testETSErrorControl.cpp)
   add_test(NAME testETSErrorControl COMMAND testETSErrorControl 4 4)
   add_test(NAME testETSErrorControl_2rank
