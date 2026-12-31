@@ -212,20 +212,21 @@ MatrixDiagonalEntries* createKim16Diagonals() {
     const double a2      = 0.2586011023495066;
     const double a3      = 7.140953479797375e-3;
 
+    // NOTE: from the BYU group's kim.h, not checked against a published table
     // Gamma Coefficients
 const double gamma01 = 9.2793108237360826;
 const double gamma02 = 9.8711877434133051;
 
 const double gamma10 = 0.11737546726594537;
-const double gamma12 = 0.92985849448052303;
+const double gamma12 = 0.92895849448052303;
 
-const double gamma20 = -0.067747720334188354;
-const double gamma21 = -0.1945053944676567;
+const double gamma20 = -0.067477420334188354;
+const double gamma21 = -0.1945509344676567;
 
 const double gamma13 = -0.067839996199150834;
-const double gamma23 = 1.279653347145571;
+const double gamma23 = 1.279565347145571;
 
-const double gamma24 = 0.208243248769505742;
+const double gamma24 = 0.20842348769505742;
 
 // b Coefficients
 
@@ -236,24 +237,24 @@ const double b10 = -0.4197688256685424;
 
 const double b12 = 1.1593253854830003;
 
-const double b20 = -0.36722447739446801;
-const double b21 = -0.20875339530974462;
+const double b20 = 0.20875393530974462;
+const double b21 = -0.36722447739446801;
 
-const double b03 = 4.1769640418803286;
-const double b13 = 0.31685779023808876;
-const double b23 = 0.9891760218458036;
+const double b03 = 4.1769460418803268;
+const double b13 = 0.31685797023808876;
+const double b23 = 0.98917602108458036;
 
-const double b04 = -0.82222300519220712;
+const double b04 = -0.82222305192207212;
 const double b14 = -0.096453054902842381;
-const double b24 = 0.63518699715000262;
+const double b24 = 0.63518969715000262;
 
 const double b05 = 0.14757709267988142;
 const double b15 = 0.015579947274307879;
-const double b25 = 0.002145463566246068;
+const double b25 = 0.0042145635666246068;
 
 const double b06 = -0.014332365879513103;
-const double b16 = -0.001455364158464077;
-const double b26 = 0.0010119119030585999;
+const double b16 = -0.0014553614585464077;
+const double b26 = 0.0010111910030585999;
 
     const double b00     = -(b01 + b02 + b03 + b04 + b05 + b06);
     const double b11     = -(b10 + b12 + b13 + b14 + b15 + b16);
