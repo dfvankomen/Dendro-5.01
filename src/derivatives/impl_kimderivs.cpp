@@ -116,6 +116,7 @@ MatrixDiagonalEntries* createKim07Diagonals() {
     const double a2      = 0.2586011023495066;
     const double a3      = 7.140953479797375e-3;
 
+    // CITE: Kim, J. Comput. Phys. 225 (2007) 995, Table 5
     // Gamma Coefficients
     const double gamma01 = 5.912678614078549;
     const double gamma02 = 3.775623951744012;
@@ -146,7 +147,7 @@ MatrixDiagonalEntries* createKim07Diagonals() {
     const double b23 = 0.6521195063966084;
 
     const double b04 = -0.2246526470654333;
-    const double b14 = 0.2533207046976367;
+    const double b14 = 0.2533027046976367;
     const double b24 = 0.3938843551210350;
 
     const double b05 = 0.08564940889936562;
