@@ -147,6 +147,7 @@ MatrixDiagonalEntries* createKim07Diagonals() {
     const double b23 = 0.6521195063966084;
 
     const double b04 = -0.2246526470654333;
+    // NOTE: b14 used to read 0.2533207..., two digits swapped against Table 5
     const double b14 = 0.2533027046976367;
     const double b24 = 0.3938843551210350;
 
@@ -212,6 +213,8 @@ MatrixDiagonalEntries* createKim16Diagonals() {
     const double a2      = 0.2586011023495066;
     const double a3      = 7.140953479797375e-3;
 
+    // NOTE: the wall rows below are not consistent, 15 entries differ from kim.h;
+    // kept so that earlier KIM416 runs reproduce, KIM416_KIMH has corrected rows
     // Gamma Coefficients
 const double gamma01 = 9.2793108237360826;
 const double gamma02 = 9.8711877434133051;

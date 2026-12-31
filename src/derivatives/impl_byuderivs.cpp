@@ -1688,6 +1688,8 @@ MatrixDiagonalEntries* createA4_1_Diagonals() {
 		};
 
 		// diagonal elements for Q matrix for 1st derivative
+		// NOTE: a1, a2, a3 are the row entries, as in A4_2; this row used to divide
+		// them by 2, 4, 6, which is not consistent (wrong even for u = x)
 		std::vector<double> Q1DiagInterior{
 			-a3, -a2, -a1, 0.0, a1, a2, a3
 		};
@@ -1898,6 +1900,8 @@ MatrixDiagonalEntries* createA4_4_Diagonals() {
 		};
 
 		// diagonal elements for Q matrix for 1st derivative
+		// NOTE: a1, a2, a3 are the row entries, as in A4_2; this row used to divide
+		// them by 2, 4, 6, which is not consistent (wrong even for u = x)
 		std::vector<double> Q1DiagInterior{
 			-a3, -a2, -a1, 0.0, a1, a2, a3
 		};
@@ -2179,6 +2183,8 @@ MatrixDiagonalEntries* createA4_8_Diagonals() {
 		};
 
 		// diagonal elements for Q matrix for 1st derivative
+		// NOTE: a1, a2, a3 are the row entries, as in A4_2; this row used to divide
+		// them by 2, 4, 6, which is not consistent (wrong even for u = x)
 		std::vector<double> Q1DiagInterior{
 			-a3, -a2, -a1, 0.0, a1, a2, a3
 		};
