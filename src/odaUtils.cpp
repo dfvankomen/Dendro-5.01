@@ -97,7 +97,6 @@ void ot::computeLocalToGlobalNodalMap(const ot::Mesh* pMesh,
     map.clear();
 
     if (pMesh->isActive()) {
-        const unsigned int npesAll = pMesh->getMPICommSizeGlobal();
         pMesh->createVector(map);
 
         const unsigned int nodeLocalBegin     = pMesh->getNodeLocalBegin();
@@ -109,7 +108,7 @@ void ot::computeLocalToGlobalNodalMap(const ot::Mesh* pMesh,
         const unsigned int nodePostGhostBegin = pMesh->getNodePostGhostBegin();
         const unsigned int nodePostGhostEnd   = pMesh->getNodePostGhostEnd();
 
-        if (npesAll == 1) {
+        if (pMesh->getMPICommSize() == 1) {
             for (unsigned int node = nodeLocalBegin; node < nodeLocalEnd;
                  node++)
                 map[node] = node;

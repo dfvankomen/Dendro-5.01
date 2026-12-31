@@ -123,7 +123,7 @@ void SubScatterMap::readFromGhostBegin(T* vec, unsigned int l,
                                        unsigned int dof) {
     const bool isActive = m_uiMesh->isActive();
 
-    if (m_uiMesh->getMPICommSizeGlobal() == 1 || (!isActive)) return;
+    if (!isActive || m_uiMesh->getMPICommSize() == 1) return;
 
     // send recv buffers.
     T* sendB = NULL;
@@ -199,7 +199,7 @@ template <typename T>
 void SubScatterMap::readFromGhostEnd(T* vec, unsigned int l, unsigned int dof) {
     const bool isActive = m_uiMesh->isActive();
 
-    if (m_uiMesh->getMPICommSizeGlobal() == 1 || (!isActive)) return;
+    if (!isActive || m_uiMesh->getMPICommSize() == 1) return;
 
     // send recv buffers.
     T* sendB = NULL;

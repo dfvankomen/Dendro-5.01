@@ -1944,9 +1944,7 @@ class Mesh {
     }
 
     inline DendroIntL getGhostExcgTotalSendNodeCount() const {
-        if (m_uiGlobalNpes == 1) return 0;
-
-        if (m_uiIsActive)
+        if (m_uiIsActive && m_uiActiveNpes > 1)
             return (m_uiSendNodeOffset[m_uiActiveNpes - 1] +
                     m_uiSendNodeCount[m_uiActiveNpes - 1]);
         else
@@ -1954,9 +1952,7 @@ class Mesh {
     }
 
     inline DendroIntL getGhostExcgTotalRecvNodeCount() const {
-        if (m_uiGlobalNpes == 1) return 0;
-
-        if (m_uiIsActive)
+        if (m_uiIsActive && m_uiActiveNpes > 1)
             return (m_uiRecvNodeOffset[m_uiActiveNpes - 1] +
                     m_uiRecvNodeCount[m_uiActiveNpes - 1]);
         else

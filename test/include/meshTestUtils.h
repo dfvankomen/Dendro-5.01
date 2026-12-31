@@ -2754,7 +2754,7 @@ template <typename T>
 bool ot::test::isDGGhostValid(ot::Mesh* pMesh, T* vec,
                     std::function<void(T, T, T, T*)> fn, T tol) {
     bool valid = true;
-    if (pMesh->getMPICommSizeGlobal() > 1 && pMesh->isActive()) {
+    if (pMesh->isActive() && pMesh->getMPICommSize() > 1) {
         const std::vector<unsigned int> recvEleOffset =
             pMesh->getElementRecvOffsets();
         const std::vector<unsigned int> recvEleCounts =

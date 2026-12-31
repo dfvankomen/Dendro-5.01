@@ -2544,7 +2544,7 @@ void MeshGPU::read_from_ghost_dg_begin(ot::AsyncExchangeContex& ctx_host,
                                        const MeshGPU* const dptr_mesh,
                                        T* dptr_vec, unsigned int dof,
                                        stream s) {
-    if (pMesh->getMPICommSizeGlobal() == 1 || (!pMesh->isActive())) return;
+    if (!pMesh->isActive() || pMesh->getMPICommSize() == 1) return;
 
     const std::vector<unsigned int>& se_c = pMesh->getElementSendCounts();
     const std::vector<unsigned int>& se_f = pMesh->getElementSendOffsets();
@@ -2633,7 +2633,7 @@ void MeshGPU::read_from_ghost_dg_end(ot::AsyncExchangeContex& ctx_host,
                                      const ot::Mesh* const pMesh,
                                      const MeshGPU* const dptr_mesh,
                                      T* dptr_vec, unsigned int dof, stream s) {
-    if (pMesh->getMPICommSizeGlobal() == 1 || (!pMesh->isActive())) return;
+    if (!pMesh->isActive() || pMesh->getMPICommSize() == 1) return;
 
     const std::vector<unsigned int>& se_c = pMesh->getElementSendCounts();
     const std::vector<unsigned int>& se_f = pMesh->getElementSendOffsets();
@@ -2690,7 +2690,7 @@ void MeshGPU::read_from_ghost_cg_begin(ot::AsyncExchangeContex& ctx_host,
                                        const MeshGPU* const dptr_mesh,
                                        T* dptr_vec, unsigned int dof,
                                        stream s) {
-    if (pMesh->getMPICommSizeGlobal() == 1 || (!pMesh->isActive())) return;
+    if (!pMesh->isActive() || pMesh->getMPICommSize() == 1) return;
 
     const std::vector<unsigned int>& se_c       = pMesh->getNodalSendCounts();
     const std::vector<unsigned int>& se_f       = pMesh->getNodalSendOffsets();
@@ -2777,7 +2777,7 @@ void MeshGPU::read_from_ghost_cg_end(ot::AsyncExchangeContex& ctx_host,
                                      const ot::Mesh* const pMesh,
                                      const MeshGPU* const dptr_mesh,
                                      T* dptr_vec, unsigned int dof, stream s) {
-    if (pMesh->getMPICommSizeGlobal() == 1 || (!pMesh->isActive())) return;
+    if (!pMesh->isActive() || pMesh->getMPICommSize() == 1) return;
 
     const std::vector<unsigned int>& se_c       = pMesh->getNodalSendCounts();
     const std::vector<unsigned int>& se_f       = pMesh->getNodalSendOffsets();
