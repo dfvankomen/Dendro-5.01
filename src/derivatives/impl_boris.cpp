@@ -265,11 +265,16 @@ MatrixDiagonalEntries *createBoris6thEtaDiagonalsFirstOrder(
         P1DiagBoundary.push_back(temp);
 
         // row 1
-        constexpr double t2 = 1.0 / 300.0;
+        // b4 is the printed tuned coefficient, b1..b3 the order conditions for
+        // x^1, x^3, x^5
+        // CITE: Daszuta 2023, arXiv:2302.14858, table XII, explicit scheme
+        constexpr double b4 = -0.0035978349;
+        constexpr double b3 = 1.0 / 60.0 - 6.0 * b4;
+        constexpr double b2 = -3.0 / 20.0 + 14.0 * b4;
+        constexpr double b1 = 3.0 / 4.0 - 14.0 * b4;
         // offset by 4 back
         temp                = std::vector<double>(pw - 4, 0.0);
-        boundRow1 = {0.0035978349, -0.038253676, 0.20036969,  -0.80036969,  0.0,
-                     0.80036969,   -0.20036969,  0.038253676, -0.0035978349};
+        boundRow1           = {-b4, -b3, -b2, -b1, 0.0, b1, b2, b3, b4};
 
         temp.insert(temp.end(), boundRow1.begin(), boundRow1.end());
         Q1DiagBoundary.push_back(temp);
@@ -279,11 +284,15 @@ MatrixDiagonalEntries *createBoris6thEtaDiagonalsFirstOrder(
             "constructor!)");
     }
 
-    // TODO:
-    std::vector<double> P1DiagInterior{0.37987923, 1.0, 0.37987923};
-    std::vector<double> Q1DiagInterior{0.0023272948, -0.052602255, -0.78165660,
-                                       0.0,          0.78165660,   0.052602255,
-                                       -0.0023272948};
+    // alpha is the printed tuned coefficient, a1..a3 the order conditions for
+    // x^1, x^3, x^5
+    // CITE: Daszuta 2023, arXiv:2302.14858, table XII (cutoff eta_c = 1)
+    constexpr double alpha = 0.37987923;
+    constexpr double a1    = (alpha + 9.0) / 12.0;
+    constexpr double a2    = (32.0 * alpha - 9.0) / 60.0;
+    constexpr double a3    = (1.0 - 3.0 * alpha) / 60.0;
+    std::vector<double> P1DiagInterior{alpha, 1.0, alpha};
+    std::vector<double> Q1DiagInterior{-a3, -a2, -a1, 0.0, a1, a2, a3};
 
     MatrixDiagonalEntries *diagEntries = new MatrixDiagonalEntries{
         P1DiagInterior, P1DiagBoundary, Q1DiagInterior, Q1DiagBoundary};

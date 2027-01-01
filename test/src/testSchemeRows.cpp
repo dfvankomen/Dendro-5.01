@@ -2,8 +2,8 @@
  * @brief Every row of every registered compact scheme is exact for low powers,
  * which a coefficient slip above 1e-6 of its row breaks. Oracle: row i of
  * P u' = Q u holds for u = (x - x_i)^k, walls to degree 4, interior to the
- * order in the scheme's name (one more for a second derivative). The derived
- * wall rows of BorisO6Eta are held to roundoff.
+ * order in the scheme's name (one more for a second derivative). Every
+ * derivative row of BorisO6Eta, all closures, is held to roundoff.
  */
 #include <algorithm>
 #include <cmath>
@@ -25,10 +25,11 @@ namespace {
 constexpr double TOL                    = 1e-6;
 constexpr int WALL_DEGREE               = 4;
 
-// BorisO6Eta's walls are exact fractions of order 6: only roundoff is left
-// (6e-17), and a slip in the 15th digit is above this
-constexpr double ETA_WALL_TOL           = 2.5e-16;
-constexpr int ETA_WALL_DEGREE           = 6;
+// BorisO6Eta's rows are fractions or computed from a tuned coefficient, all of
+// order 6: only roundoff is left (6e-17), and a slip in the 15th digit is above
+// this
+constexpr double ETA_TOL                = 2.5e-16;
+constexpr int ETA_DEGREE                = 6;
 
 // FIXME: wall rows inconsistent as shipped, correct coefficients not known
 // (KIM416: kept as it was, KIM416_KIMH has the corrected rows)
@@ -88,6 +89,25 @@ struct Peek : MatrixCompactDerivs<D> {
     }
 };
 
+// worst wall row of BorisO6Eta's closures 2 and 3, which follow pw unit rows
+double etaClosureResidual() {
+    const unsigned int eo = 8, pw = eo / 2;
+    double worst          = 0.0;
+    for (unsigned int id : {2u, 3u}) {
+        const auto deriv =
+            get_first_order_registry().at("BorisO6Eta")(eo, "none", {}, {}, id);
+        const auto& e = *Peek<1>::rows(
+            dynamic_cast<const MatrixCompactDerivs<1>&>(*deriv));
+        worst = std::max(
+            {worst,
+             rowResidual(e.PDiagBoundary.at(pw), pw, e.QDiagBoundary.at(pw), pw,
+                         1, ETA_DEGREE),
+             rowResidual(e.PDiagBoundaryLower.at(pw), pw,
+                         e.QDiagBoundaryLower.at(pw), pw, 1, ETA_DEGREE)});
+    }
+    return worst;
+}
+
 struct Counts {
     int checked = 0, skipped = 0, failed = 0, known = 0;
 };
@@ -106,8 +126,8 @@ void checkRegistry(const Registry& registry, Counts& n) {
         }
 
         const bool eta        = name == "BorisO6Eta";
-        const int wallDegree  = eta ? ETA_WALL_DEGREE : WALL_DEGREE;
-        const double wallTol  = eta ? ETA_WALL_TOL : TOL;
+        const int wallDegree  = eta ? ETA_DEGREE : WALL_DEGREE;
+        const double tol      = eta ? ETA_TOL : TOL;
         const int degree      = scheme_order_of_accuracy(name, 4) + D - 1;
         const double interior = rowResidual(
             e->PDiagInterior, e->PDiagInterior.size() / 2, e->QDiagInterior,
@@ -122,12 +142,12 @@ void checkRegistry(const Registry& registry, Counts& n) {
         const bool known = KNOWN_WRONG.count(name) > 0;
         n.checked++;
         n.known += known;
-        if (interior < TOL && (wall < wallTol) != known) continue;
+        if (interior < tol && (wall < tol) != known) continue;
         n.failed++;
         std::printf(
             "FAIL %s (derivative %u): interior %.1e, wall %.1e%s\n",
             name.c_str(), D, interior, wall,
-            known && wall < wallTol ? ", fixed: drop it from KNOWN_WRONG" : "");
+            known && wall < tol ? ", fixed: drop it from KNOWN_WRONG" : "");
     }
 }
 
@@ -138,6 +158,11 @@ int main() {
     Counts n;
     checkRegistry<1>(get_first_order_registry(), n);
     checkRegistry<2>(get_second_order_registry(), n);
+    const double closure = etaClosureResidual();
+    if (!(closure < ETA_TOL)) {
+        n.failed++;
+        std::printf("FAIL BorisO6Eta closures 2 and 3: %.1e\n", closure);
+    }
     const bool ok = n.failed == 0 && n.known == (int)KNOWN_WRONG.size();
     std::printf(
         "%s testSchemeRows: %d schemes, %d without rows, %d failed, "

@@ -693,6 +693,39 @@ static void gate_order(const SchemeResult &r, double p_int, double p_bdy) {
     }
 }
 
+// Largest relative error of BorisO6Eta's d/dx of a sine at 321 points, where
+// truncation is below the bounds. They are 20 times the measured 4e-14 in the
+// middle half and 5e-12 at the walls; coefficients good to 8 digits break both.
+static void gate_eta_roundoff() {
+    const unsigned int n_act = 321, sz[3] = {n_act + 2 * PW, 2 * PW + 1,
+                                             2 * PW + 1};
+    const double h = L_ACTIVE / (n_act - 1), w = 2.0 * M_PI;
+    const auto x = [&](size_t i) { return ((int)i - (int)PW) * h; };
+    std::vector<double> u((size_t)sz[0] * sz[1] * sz[2]), du(u.size());
+    for (size_t q = 0; q < u.size(); q++)
+        u[q] = std::sin(w * x(q % sz[0]) + 0.4);
+    const auto deriv = get_first_order_registry().at("BorisO6Eta")(
+        ELEORDER, "none", {}, {}, 1);
+    deriv->set_maximum_block_size(u.size());
+    deriv->do_grad_x(du.data(), u.data(), h, sz,
+                     (1u << OCT_DIR_LEFT) | (1u << OCT_DIR_RIGHT));
+    const double *line = du.data() + sz[0] * (PW + (size_t)sz[1] * PW);
+    double middle = 0.0, all = 0.0;
+    for (unsigned int i = 0; i < n_act; i++) {
+        const double e =
+            std::fabs(line[PW + i] / w - std::cos(w * x(PW + i) + 0.4));
+        if (!std::isfinite(e)) middle = all = HUGE_VAL;
+        all = std::max(all, e);
+        if (i >= n_act / 4 && i < n_act - n_act / 4)
+            middle = std::max(middle, e);
+    }
+    g_gate_checked++;
+    if (middle < 1e-12 && all < 1e-10) return;
+    g_gate_failed++;
+    std::cout << std::scientific << "  GATE FAIL BorisO6Eta roundoff: middle "
+              << middle << ", all " << all << "\n";
+}
+
 static void print_summary_row(const SchemeResult &r) {
     // observed order via least-squares fit on the four finest h
     const unsigned int n_fit = std::min<unsigned int>(4, N_SWEEP.size());
@@ -890,6 +923,7 @@ int main(int argc, char **argv) {
     csv.close();
     std::cout << "\nCSV written to " << csv_path << "\n";
     if (g_gate) {
+        gate_eta_roundoff();
         std::cout << "order gate: " << g_gate_checked << " checked, "
                   << g_gate_failed << " failed -> "
                   << ((g_gate_failed == 0 && g_gate_checked > 0) ? "PASS"
