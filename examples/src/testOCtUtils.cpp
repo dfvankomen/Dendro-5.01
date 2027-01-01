@@ -390,8 +390,11 @@ int main(int argc, char** argv) {
                      "========"
                   << NRM << std::endl;
 
-    treeNodesTovtk(pNodesConstructed, rank, "completeOctree");
-    treeNodesTovtk(pNodesBalanced, rank, "balOctree");
+    // ctest may run several options and rank counts at the same time
+    const std::string suffix =
+        "_opt" + std::to_string(options) + "_np" + std::to_string(npes);
+    treeNodesTovtk(pNodesConstructed, rank, "completeOctree" + suffix);
+    treeNodesTovtk(pNodesBalanced, rank, "balOctree" + suffix);
     if (!rank)
         std::cout << "testOctUtils options " << options << ": " << failures
                   << " check(s) failed: " << (failures ? "FAIL" : "PASS")
