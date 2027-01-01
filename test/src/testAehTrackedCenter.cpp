@@ -292,8 +292,7 @@ int main(int argc, char** argv) {
                near(s[0], BH1_TOP);
     };
     {  // unedited: writing the restored finder must repeat the file
-        const std::string f1 = "testAehTrackedCenter_a.json",
-                          f2 = "testAehTrackedCenter_b.json";
+        const std::string f1 = state_file("a"), f2 = state_file("b");
         aeh.create_checkpoint(mesh, f1);
         MPI_Barrier(comm);
         auto restored = make_finder();
