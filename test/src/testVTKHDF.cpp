@@ -297,7 +297,9 @@ int main(int argc, char** argv) {
         const char* fNames[]   = {"Time", "Cycle"};
         const double time      = 0.123456789012345;
         const double fData[]   = {time, 7.0};
-        const std::string base = "testVTKHDF_eO" + std::to_string(eOrder);
+        // ctest may run the serial and 3-rank tests at the same time
+        const std::string base = "testVTKHDF_np" + std::to_string(npes) +
+                                 "_eO" + std::to_string(eOrder);
         io::vtkhdf::mesh2vtkhdfFine(mesh, base.c_str(), 2, fNames, fData, 1,
                                     pNames, pData);
         io::vtkhdf::mesh2vtkhdfFine(mesh, (base + "_deflate").c_str(), 2,
